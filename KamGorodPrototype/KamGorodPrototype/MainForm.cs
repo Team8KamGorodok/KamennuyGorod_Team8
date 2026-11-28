@@ -11,6 +11,9 @@ namespace KamGorodPrototype{
         private readonly List<AudioFileItem> _files = new();
         private readonly Dictionary<AudioFileItem, ListViewItem> _rows = new();
         private readonly PythonTranscriber? _transcriber;
+        private QwenServer? _qwenServer;
+        private readonly CancellationTokenSource _qwenLifetime = new();
+        private readonly ToolStripLabel _qwenStatus = new("Qwen: ожидание");
         private CancellationTokenSource? _cts;
         private bool _closeAfterRun;
 
@@ -18,7 +21,7 @@ namespace KamGorodPrototype{
 
         private readonly ToolStripComboBox _comboModel = new(){
             DropDownStyle = ComboBoxStyle.DropDownList,
-            Size = new Size(110, 25)
+            Size = new Size(110, 25) 
         };
 
         private string SelectedModel => _comboModel.SelectedItem as string ?? PythonTranscriber.DefaultModel;
@@ -49,6 +52,16 @@ namespace KamGorodPrototype{
 
             InitModelSelector();
 
+            toolStripMain.Items.Add(new ToolStripSeparator());
+            toolStripMain.Items.Add(_qwenStatus);
+            Shown += StartQwenOnShown;
+            FormClosed += (_, _) =>
+            {
+                _qwenLifetime.Cancel();
+                _qwenServer?.Dispose();
+                _qwenLifetime.Dispose();
+            };
+
             UpdateButtons();
         }
 
@@ -74,10 +87,36 @@ namespace KamGorodPrototype{
             _comboModel.SelectedIndexChanged += (_, _) => UpdateButtons();
         }
 
+
         private void MainForm_Shown(object? sender, EventArgs e){
             var setupError = _transcriber is null ? UnpackedArchiveMessage : _transcriber.CheckSetup();
             if (setupError != null)
                 MessageBox.Show(this, setupError, "Распознавание недоступно", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
+        private async void StartQwenOnShown(object? sender, EventArgs e) {
+            Shown -= StartQwenOnShown;
+            string? root = PythonTranscriber.FindRepoRoot();
+            if (root is null) {
+                _qwenStatus.Text = "Qwen: папка приложения не найдена";
+                return;
+            }
+            _qwenStatus.Text = "Qwen: загрузка модели...";
+            var token = _qwenLifetime.Token;
+            _qwenServer = new QwenServer(root);
+
+            try {
+                await _qwenServer.StartAsync(token);
+                if (!token.IsCancellationRequested)
+                    _qwenStatus.Text = "Qwen: готова";
+            }
+            catch (Exception) when (token.IsCancellationRequested) { 
+                //Форма закрылась во время загрузки модели
+            }
+            catch (Exception ex) {
+                _qwenStatus.Text = "Qwen: ошибка запуска";
+                MessageBox.Show(this, ex.Message, "Запуск Qwen", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
         private void BtnAddFile_Click(object? sender, EventArgs e){
             var mask = string.Join(";", SupportedExtensions.Select(x => "*" + x));
