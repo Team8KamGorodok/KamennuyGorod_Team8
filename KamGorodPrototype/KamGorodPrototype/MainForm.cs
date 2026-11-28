@@ -14,6 +14,20 @@ namespace KamGorodPrototype{
         private QwenServer? _qwenServer;
         private readonly CancellationTokenSource _qwenLifetime = new();
         private readonly ToolStripLabel _qwenStatus = new("Qwen: ожидание");
+        private readonly ToolStripProgressBar _qwenProgress = new()
+        {
+            Style = ProgressBarStyle.Marquee,
+            MarqueeAnimationSpeed = 35,
+            Width = 75,
+            Visible = false
+        };
+        private readonly ToolStripButton _btnAnalyze = new("Оценить звонок");
+        private bool _qwenReady;
+        private bool _analysisRunning;
+        private readonly Queue<string> _logHistory = new();
+        private Form? _logWindow;
+        private TextBox? _logText;
+        private DateTime _lastLogUtc;
         private CancellationTokenSource? _cts;
         private bool _closeAfterRun;
 
@@ -53,7 +67,11 @@ namespace KamGorodPrototype{
             InitModelSelector();
 
             toolStripMain.Items.Add(new ToolStripSeparator());
+            toolStripMain.Items.Add(_qwenProgress);
             toolStripMain.Items.Add(_qwenStatus);
+            toolStripMain.Items.Add(_btnAnalyze);
+            toolStripMain.Items.Add("Журнал Qwen", null, (_, _) => ShowAnalysisLog());
+            _btnAnalyze.Click += BtnAnalyze_Click;
             Shown += StartQwenOnShown;
             FormClosed += (_, _) =>
             {
@@ -63,6 +81,37 @@ namespace KamGorodPrototype{
             };
 
             UpdateButtons();
+        }
+
+        private void LogAnalysis(string message)
+        {
+            if (IsDisposed || Disposing) return;
+            _lastLogUtc = DateTime.UtcNow;
+            string line = $"[{DateTime.Now:HH:mm:ss}] {message}";
+            _logHistory.Enqueue(line);
+            if (_logHistory.Count > 1000)
+            {
+                _logHistory.Dequeue();
+                if (_logText != null) _logText.Lines = _logHistory.ToArray();
+            }
+            else
+                _logText?.AppendText(line + Environment.NewLine);
+            if (_logText != null)
+            {
+                _logText.SelectionStart = _logText.TextLength;
+                _logText.ScrollToCaret();
+            }
+        }
+
+        private void ShowAnalysisLog()
+        {
+            if (_logWindow != null) { _logWindow.Activate(); return; }
+            _logWindow = new Form { Text = "Журнал Qwen", Width = 800, Height = 420 };
+            _logText = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
+                ScrollBars = ScrollBars.Vertical, Text = string.Join(Environment.NewLine, _logHistory) + Environment.NewLine };
+            _logWindow.Controls.Add(_logText);
+            _logWindow.FormClosed += (_, _) => { _logWindow = null; _logText = null; };
+            _logWindow.Show(this);
         }
 
         private const string UnpackedArchiveMessage =
@@ -104,18 +153,116 @@ namespace KamGorodPrototype{
             _qwenStatus.Text = "Qwen: загрузка модели...";
             var token = _qwenLifetime.Token;
             _qwenServer = new QwenServer(root);
+            _qwenServer.Diagnostic += LogAnalysis;
+            LogAnalysis("Запуск локального сервера Qwen.");
 
             try {
                 await _qwenServer.StartAsync(token);
-                if (!token.IsCancellationRequested)
+                if (!token.IsCancellationRequested) {
+                    _qwenReady = true;
+                    LogAnalysis("Сервер готов, модель загружена.");
                     _qwenStatus.Text = "Qwen: готова";
+                    UpdateButtons();   
+                }
             }
             catch (Exception) when (token.IsCancellationRequested) { 
                 //Форма закрылась во время загрузки модели
             }
             catch (Exception ex) {
                 _qwenStatus.Text = "Qwen: ошибка запуска";
+                LogAnalysis(ex.Message);
                 MessageBox.Show(this, ex.Message, "Запуск Qwen", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private async void BtnAnalyze_Click(object? sender, EventArgs e)
+        {
+            var item = SelectedFile;
+            var server = _qwenServer;
+            if (!_qwenReady || _analysisRunning || server is null || item?.JsonPath is not string transcriptPath)
+                return;
+            string callName = item.FileName;
+            var token = _qwenLifetime.Token;
+            _analysisRunning = true;
+            LogAnalysis($"Начат анализ: {callName}");
+            string stage = "подготовка запроса";
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            using var timer = new System.Windows.Forms.Timer { Interval = 1000 };
+
+            void RefreshStatus()
+            {
+                if (!token.IsCancellationRequested){
+                    _qwenStatus.Text = $"Qwen: {stage} · {elapsed.Elapsed:hh\\:mm\\:ss}";
+                    if (_logWindow != null)
+                        _logWindow.Text = $"Журнал Qwen — после последнего события {(int)(DateTime.UtcNow - _lastLogUtc).TotalSeconds} с";
+                }
+            }
+
+            void OnStageChanged(string value)
+            {
+                stage = value;
+                LogAnalysis(value);
+                RefreshStatus();
+            }
+
+            server.AnalysisStageChanged += OnStageChanged;
+            timer.Tick += (_, _) => RefreshStatus();
+            _qwenProgress.Visible = true;
+            RefreshStatus();
+            timer.Start();
+            UpdateButtons();
+            try{
+                string report = await server.AnalyzeCallAsync(transcriptPath, token);
+                token.ThrowIfCancellationRequested();
+                string directory = Path.GetDirectoryName(transcriptPath)!;
+                string stem = Path.GetFileNameWithoutExtension(transcriptPath);
+                string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
+                string reportPath = Path.Combine(directory, $"{stem}.analysis-{stamp}.md");
+                await File.WriteAllTextAsync(reportPath, report, token);
+                LogAnalysis($"Отчёт сохранён: {reportPath}");
+                token.ThrowIfCancellationRequested();
+                using var viewer = new Form{
+                    Text = $"Оценка звонка — {callName}",
+                    Width = 1000,
+                    Height = 700,
+                    StartPosition = FormStartPosition.CenterParent
+                };
+                var reportBox = new RichTextBox{
+                    Dock = DockStyle.Fill,
+                    ReadOnly = true,
+                    DetectUrls = false,
+                    Text = report
+                };
+                var savedPath = new TextBox{
+                    Dock = DockStyle.Bottom,
+                    ReadOnly = true,
+                    Text = reportPath
+                };
+                viewer.Controls.Add(reportBox);
+                viewer.Controls.Add(savedPath);
+                timer.Stop();
+                _qwenProgress.Visible = false;
+                OnStageChanged("отчёт готов");
+                viewer.ShowDialog(this);
+            }
+            catch (Exception) when (token.IsCancellationRequested){
+                // Пользователь закрыл приложение во время запроса.
+            }
+            catch (Exception ex){
+                LogAnalysis($"Ошибка оценки: {ex.Message}");
+                MessageBox.Show(this, ex.Message, "Ошибка оценки звонка",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally{
+                server.AnalysisStageChanged -= OnStageChanged;
+                timer.Stop();
+                _analysisRunning = false;
+
+                if (!token.IsCancellationRequested){
+                    _qwenProgress.Visible = false;
+                    _qwenStatus.Text = "Qwen: готова";
+                    UpdateButtons();
+                }
             }
         }
         private void BtnAddFile_Click(object? sender, EventArgs e){
@@ -186,6 +333,8 @@ namespace KamGorodPrototype{
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
             }
+
+            return;
         }
         private void BtnRemove_Click(object? sender, EventArgs e) => RemoveSelected();
 
@@ -453,6 +602,9 @@ namespace KamGorodPrototype{
             btnRun.Enabled = !running && _comboModel.Items.Count > 0 && _files.Any(f => f.CanRunWith(SelectedModel));
             _comboModel.Enabled = !running && _comboModel.Items.Count > 0;
             listViewFiles.AllowDrop = !running;
+            _btnAnalyze.Enabled = _qwenReady && !_analysisRunning && !running && SelectedFile is { Status: FileStatus.Done, JsonPath: not null };
+            if (_analysisRunning)
+                btnRun.Enabled = false;
         }
 
         private static string FormatSize(long bytes) => bytes switch{
