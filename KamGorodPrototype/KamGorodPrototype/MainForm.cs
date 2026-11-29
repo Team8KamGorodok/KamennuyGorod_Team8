@@ -1,4 +1,4 @@
-﻿using KamGorodPrototype.Models;
+using KamGorodPrototype.Models;
 using KamGorodPrototype.Services;
 
 namespace KamGorodPrototype{
@@ -14,8 +14,7 @@ namespace KamGorodPrototype{
         private QwenServer? _qwenServer;
         private readonly CancellationTokenSource _qwenLifetime = new();
         private readonly ToolStripLabel _qwenStatus = new("Qwen: ожидание");
-        private readonly ToolStripProgressBar _qwenProgress = new()
-        {
+        private readonly ToolStripProgressBar _qwenProgress = new(){
             Style = ProgressBarStyle.Marquee,
             MarqueeAnimationSpeed = 35,
             Width = 75,
@@ -83,28 +82,24 @@ namespace KamGorodPrototype{
             UpdateButtons();
         }
 
-        private void LogAnalysis(string message)
-        {
+        private void LogAnalysis(string message){
             if (IsDisposed || Disposing) return;
             _lastLogUtc = DateTime.UtcNow;
             string line = $"[{DateTime.Now:HH:mm:ss}] {message}";
             _logHistory.Enqueue(line);
-            if (_logHistory.Count > 1000)
-            {
+            if (_logHistory.Count > 1000){
                 _logHistory.Dequeue();
                 if (_logText != null) _logText.Lines = _logHistory.ToArray();
             }
             else
                 _logText?.AppendText(line + Environment.NewLine);
-            if (_logText != null)
-            {
+            if (_logText != null){
                 _logText.SelectionStart = _logText.TextLength;
                 _logText.ScrollToCaret();
             }
         }
 
-        private void ShowAnalysisLog()
-        {
+        private void ShowAnalysisLog(){
             if (_logWindow != null) { _logWindow.Activate(); return; }
             _logWindow = new Form { Text = "Журнал Qwen", Width = 800, Height = 420 };
             _logText = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
@@ -175,8 +170,7 @@ namespace KamGorodPrototype{
             }
         }
 
-        private async void BtnAnalyze_Click(object? sender, EventArgs e)
-        {
+        private async void BtnAnalyze_Click(object? sender, EventArgs e){
             var item = SelectedFile;
             var server = _qwenServer;
             if (!_qwenReady || _analysisRunning || server is null || item?.JsonPath is not string transcriptPath)
@@ -189,8 +183,7 @@ namespace KamGorodPrototype{
             var elapsed = System.Diagnostics.Stopwatch.StartNew();
             using var timer = new System.Windows.Forms.Timer { Interval = 1000 };
 
-            void RefreshStatus()
-            {
+            void RefreshStatus(){
                 if (!token.IsCancellationRequested){
                     _qwenStatus.Text = $"Qwen: {stage} · {elapsed.Elapsed:hh\\:mm\\:ss}";
                     if (_logWindow != null)
@@ -198,8 +191,7 @@ namespace KamGorodPrototype{
                 }
             }
 
-            void OnStageChanged(string value)
-            {
+            void OnStageChanged(string value){
                 stage = value;
                 LogAnalysis(value);
                 RefreshStatus();
@@ -212,15 +204,9 @@ namespace KamGorodPrototype{
             timer.Start();
             UpdateButtons();
             try{
-                string report = await server.AnalyzeCallAsync(transcriptPath, token);
+                var (reportPath, report) = await server.AnalyzeCallAsync(transcriptPath, token);
                 token.ThrowIfCancellationRequested();
-                string directory = Path.GetDirectoryName(transcriptPath)!;
-                string stem = Path.GetFileNameWithoutExtension(transcriptPath);
-                string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
-                string reportPath = Path.Combine(directory, $"{stem}.analysis-{stamp}.md");
-                await File.WriteAllTextAsync(reportPath, report, token);
-                LogAnalysis($"Отчёт сохранён: {reportPath}");
-                token.ThrowIfCancellationRequested();
+                LogAnalysis($"Отчёт: {reportPath}");
                 using var viewer = new Form{
                     Text = $"Оценка звонка — {callName}",
                     Width = 1000,
@@ -618,3 +604,4 @@ namespace KamGorodPrototype{
         }
     }
 }
+

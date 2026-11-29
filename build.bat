@@ -48,6 +48,12 @@ echo === 3/6 Сборка transcribe.exe (Python внутри) ===
 
 echo.
 echo === 4/6 Подсказка, ключевые слова и модели ===
+if not exist "%ROOT%analysis\runtime\llama-server.exe" goto fail
+mkdir "%PKG%\analysis\models" || goto fail
+copy /y "%ROOT%analysis\checklist.txt" "%PKG%\analysis\" >nul || goto fail
+copy /y "%ROOT%analysis\models\Qwen3-14B-Q4_K_M.gguf" "%PKG%\analysis\models\" >nul || goto fail
+robocopy "%ROOT%analysis\runtime" "%PKG%\analysis\runtime" /E /NFL /NDL /NJH /NJS /NP >nul
+if errorlevel 8 goto fail
 copy /y "%ROOT%transcriber\prompt.txt" "%PKG%\transcriber\" >nul || goto fail
 copy /y "%ROOT%transcriber\hotwords.txt" "%PKG%\transcriber\" >nul || goto fail
 for /d %%M in ("%ROOT%models\*") do (

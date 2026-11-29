@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -7,7 +7,7 @@ using System.Text.Json;
 
 namespace KamGorodPrototype.Services;
 
-internal sealed class QwenServer : IDisposable{
+internal sealed partial class QwenServer : IDisposable{
     private const string ModelFileName = "Qwen3-14B-Q4_K_M.gguf";
     private const string ModelAlias = "kamgorod-qwen";
     private const int ContextSize = 16384;
@@ -27,6 +27,7 @@ internal sealed class QwenServer : IDisposable{
 
     private readonly Queue<string> _recentErrors = new();
     private Process? _process;
+    private int _requests;
 
     public QwenServer(string projectRoot){
         _projectRoot = projectRoot;
@@ -46,9 +47,23 @@ internal sealed class QwenServer : IDisposable{
         if (!File.Exists(model))
             throw new FileNotFoundException("Не найден файл модели Qwen.", model);
 
+        try{
+            await StartEngineAsync(exe, model, false, cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
+            (ex is InvalidOperationException or TimeoutException) &&
+            !ex.Message.Contains("bind", StringComparison.OrdinalIgnoreCase)){
+            Diagnostic?.Invoke($"Автовыбор устройства: {ex.Message}. Повтор на CPU.");
+            await StartEngineAsync(exe, model, true, cancellationToken);
+        }
+    }
+
+    private async Task StartEngineAsync(string exe, string model, bool cpuOnly, CancellationToken cancellationToken){
+        var devices = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        lock (_recentErrors) _recentErrors.Clear();
         var startInfo = new ProcessStartInfo{
             FileName = exe,
-            WorkingDirectory = runtimeDir,
+            WorkingDirectory = Path.GetDirectoryName(exe)!,
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardError = true
@@ -61,7 +76,9 @@ internal sealed class QwenServer : IDisposable{
             "--port", "8081",
             "-c", ContextSize.ToString(System.Globalization.CultureInfo.InvariantCulture),
             "-np", "1",
-            "-ngl", "20",
+            "--fit", "on",
+            "--reasoning", "off",
+            "--chat-template-kwargs", "{\"enable_thinking\":false}",
             "--no-webui",
             "--api-key", _apiKey
         };
@@ -69,10 +86,20 @@ internal sealed class QwenServer : IDisposable{
         foreach (string argument in arguments)
             startInfo.ArgumentList.Add(argument);
 
+        if (cpuOnly){
+            foreach (string arg in new[] { "--device", "none", "-ngl", "0" })
+                startInfo.ArgumentList.Add(arg);
+        }
+
         var process = new Process { StartInfo = startInfo };
         process.ErrorDataReceived += (_, e) =>{
             if (string.IsNullOrWhiteSpace(e.Data))
                 return;
+
+            if (e.Data.Contains("using device", StringComparison.OrdinalIgnoreCase) ||
+                e.Data.Contains("offloaded", StringComparison.OrdinalIgnoreCase) ||
+                e.Data.Contains("model buffer size", StringComparison.OrdinalIgnoreCase))
+                devices.Enqueue(e.Data.Trim());
 
             lock (_recentErrors){
                 _recentErrors.Enqueue(e.Data.Replace(_apiKey, "***"));
@@ -141,44 +168,6 @@ internal sealed class QwenServer : IDisposable{
     public event Action<string>? AnalysisStageChanged;
     public event Action<string>? Diagnostic;
 
-    public async Task<string> AnalyzeCallAsync(string transcriptPath, CancellationToken token){
-        string promptPath = Path.Combine(_projectRoot, "analysis", "checklist.txt");
-        string checklist = await File.ReadAllTextAsync(promptPath, token);
-        if (string.IsNullOrWhiteSpace(checklist))
-            throw new InvalidDataException("Файл checklist.txt пуст.");
-        string[] segments = await ReadSegmentsAsync(transcriptPath, token);
-        Diagnostic?.Invoke($"Чек-лист и транскрипт прочитаны. Сегментов: {segments.Length}.");
-        string call = string.Join("\n", segments);
-        if (await FitsAsync(checklist, call, FullAnswerTokens, token)){
-            AnalysisStageChanged?.Invoke("формирование отчёта");
-            string? report = await GenerateAsync(
-                checklist, call, FullAnswerTokens, token);
-            if (report is not null)
-                return report;
-        }
-        var groups = ReadChecklistGroups(checklist);
-        var reports = new List<string>();
-        foreach (var group in groups){
-            string instruction = group.Instruction;
-            AnalysisStageChanged?.Invoke($"группа {reports.Count + 1}/{groups.Count} — {group.Title}");
-            if (!await FitsAsync(instruction, call, GroupAnswerTokens, token))
-                break;
-            string? report = await GenerateAsync(
-                instruction, call, GroupAnswerTokens, token);
-            if (report is null)
-                break;
-            reports.Add($"## {group.Title}\n\n{report}");
-        }
-        if (reports.Count == groups.Count)
-            return string.Join("\n\n", reports);
-        var evidence = new List<string>();
-        await CollectEvidenceAsync(segments, 0, segments.Length, evidence, token);
-        return "# Промежуточный разбор длинного звонка\n\n" +
-               "Ниже наблюдения по фрагментам. Итоговая оценка по 29 критериям " +
-               "на этом этапе не рассчитывается.\n\n" +
-               string.Join("\n\n", evidence);
-    }
-
     private static async Task<string[]> ReadSegmentsAsync(string jsonPath, CancellationToken token) {
         await using var file = File.OpenRead(jsonPath);
         using var document = await JsonDocument.ParseAsync(file, cancellationToken: token);
@@ -229,12 +218,7 @@ internal sealed class QwenServer : IDisposable{
             int end = i + 1 < starts.Count ? starts[i + 1] : format;
             string section = string.Join("\n", lines[start..end]);
 
-            string instruction = generalRules + "\n\n" + section +
-                "\n\nДля этого запроса оцени только критерии приведённой группы. " +
-                "Выведи одну строку на каждый её критерий, сохраняя исходные коды. " +
-                "Колонки: код | статус | балл | доказательство или причина. " +
-                "Для доказательств указывай номера S из транскрипта. " +
-                "Не выводи итоги других групп и общий балл.";
+            string instruction = generalRules + "\n\n" + section;
             groups.Add((lines[start].Trim(), instruction));
         }
         return groups;
@@ -274,7 +258,9 @@ internal sealed class QwenServer : IDisposable{
         return inputTokens + answerTokens + TokenMargin <= ContextSize;
     }
 
-    private async Task<string?> GenerateAsync(string instruction, string text, int answerTokens, CancellationToken token){
+    private async Task<string?> GenerateAsync(string instruction, string text, int answerTokens, CancellationToken token, bool keepCompleteLines = false){
+        _requests++;
+        var elapsed = Stopwatch.StartNew();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(_http.Timeout);
         token = deadline.Token;
@@ -282,6 +268,7 @@ internal sealed class QwenServer : IDisposable{
         request.Content = JsonContent.Create(new{
             model = ModelAlias,
             stream = true,
+            stream_options = new { include_usage = true },
             max_tokens = answerTokens,
             messages = MakeMessages(instruction, text)
         });
@@ -302,6 +289,9 @@ internal sealed class QwenServer : IDisposable{
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(token));
         var answer = new System.Text.StringBuilder();
         int pieces = 0, reasoningChars = 0;
+        int? lastUsage = null;
+        bool firstContent = false;
+        string serverSpeed = "н/д";
         var interval = Stopwatch.StartNew();
         string? finish = null;
         string? line;
@@ -311,6 +301,11 @@ internal sealed class QwenServer : IDisposable{
             if (data == "[DONE]") break;
             using var chunk = JsonDocument.Parse(data);
             var root = chunk.RootElement;
+            if (root.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object &&
+                usage.TryGetProperty("completion_tokens", out var tokens) && tokens.TryGetInt32(out var generated))
+                lastUsage = generated;
+            if (root.TryGetProperty("timings", out var timing) && timing.TryGetProperty("predicted_per_second", out var speed))
+                serverSpeed = speed.ToString();
             if (root.TryGetProperty("error", out var error))
                 throw new InvalidDataException($"Ошибка генерации: {error}");
             var choices = root.GetProperty("choices");
@@ -321,6 +316,10 @@ internal sealed class QwenServer : IDisposable{
             var delta = choice.GetProperty("delta");
             if (delta.TryGetProperty("content", out var content))
                 answer.Append(content.GetString());
+            if (!firstContent && answer.Length > 0){
+                firstContent = true;
+                Diagnostic?.Invoke($"Первый текст через {elapsed.Elapsed.TotalSeconds:F1} с.");
+            }
             if (delta.TryGetProperty("reasoning_content", out var thinking))
                 reasoningChars += thinking.GetString()?.Length ?? 0;
             pieces++;
@@ -330,9 +329,12 @@ internal sealed class QwenServer : IDisposable{
             }
         }
         Diagnostic?.Invoke($"Поток завершён: {finish ?? "причина не получена"}, символов отчёта: {answer.Length}.");
+        Diagnostic?.Invoke($"Запрос №{_requests}: {elapsed.Elapsed.TotalSeconds:F1} с; токены: {lastUsage?.ToString() ?? "н/д"}; скорость сервера: {serverSpeed} ток/с.");
         if (finish == "length"){
             Diagnostic?.Invoke("Исчерпан лимит ответа. Переход к меньшему заданию.");
-            return null;
+            string partial = answer.ToString();
+            int newline = partial.LastIndexOf('\n');
+            return keepCompleteLines && newline >= 0 ? partial[..newline] : null;
         }
         if (finish != "stop")
             throw new InvalidDataException("Поток Qwen завершился без подтверждения полного ответа.");
@@ -426,3 +428,4 @@ internal sealed class QwenServer : IDisposable{
         _http.Dispose();
     }
 }
+
