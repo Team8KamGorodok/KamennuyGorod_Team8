@@ -15,7 +15,7 @@ set "PKG=%DIST%\Prototype"
 set "WORK=%ROOT%build"
 
 rem Окружение Python, зависимости и модели: создаются или докачиваются, если их нет.
-call "%ROOT%setup.bat" || goto fail
+call "%ROOT%setup.bat" %* || goto fail
 
 set "HASMODEL="
 for /d %%M in ("%ROOT%models\*") do if exist "%%M\model.bin" set "HASMODEL=1"
@@ -39,7 +39,7 @@ dotnet publish "%ROOT%KamGorodPrototype\KamGorodPrototype\KamGorodPrototype.cspr
 
 echo.
 echo === 3/6 Сборка transcribe.exe (Python внутри) ===
-"%PY%" -m pip install --quiet pyinstaller || goto fail
+"%PY%" -m pip install --quiet pyinstaller==6.22.3 || goto fail
 "%PY%" -m PyInstaller --noconfirm --clean --onedir --console --name transcribe ^
     --distpath "%PKG%\transcriber" --workpath "%WORK%\pyinstaller" --specpath "%WORK%" ^
     --collect-all faster_whisper --collect-all ctranslate2 --collect-all av ^
@@ -66,9 +66,12 @@ for /d %%M in ("%ROOT%models\*") do (
 
 echo.
 echo === 5/6 Проверка transcribe.exe (загрузка каждой модели) ===
+"%PKG%\analysis\runtime\llama-server.exe" --version || goto fail
+"%PY%" -c "import wave,sys; f=wave.open(sys.argv[1],'wb'); f.setparams((1,2,16000,0,'NONE','')); f.writeframes(bytes(32000)); f.close()" "%WORK%\smoke.wav" || goto fail
 for /d %%M in ("%PKG%\models\*") do (
     echo   модель %%~nxM
-    "%PKG%\transcriber\transcribe\transcribe.exe" --model "%%M" --output-dir "%WORK%\smoke" "%WORK%\no_such_file.mp3"
+    "%PKG%\transcriber\transcribe\transcribe.exe" --model "%%M" --output-dir "%WORK%\smoke\%%~nxM" "%WORK%\smoke.wav"
+    if not exist "%WORK%\smoke\%%~nxM\smoke.json" goto fail
     if errorlevel 1 (
         echo [ОШИБКА] transcribe.exe не смог загрузить модель %%~nxM — смотрите вывод выше.
         goto fail
