@@ -15,8 +15,12 @@ set "MODELS=%*"
 set "PYCHECK=import sys, struct; sys.exit(0 if (3, 10) <= sys.version_info[:2] <= (3, 12) and struct.calcsize('P') == 8 else 1)"
 if "%MODELS%"=="" set "MODELS=small medium"
 
+dotnet restore "%ROOT%KamGorodPrototype\KamGorodPrototype\KamGorodPrototype.csproj" || goto fail
+if not exist "%ROOT%analysis\checklist.txt" goto fail
+"%ROOT%analysis\runtime\llama-server.exe" --version || goto fail
+
 echo.
-echo === 1/3 Окружение Python (transcriber\.venv) ===
+echo === 1/4 Окружение Python (transcriber\.venv) ===
 if not exist "%PY%" goto venv_create
 "%PY%" -c "%PYCHECK%" >nul 2>&1 && goto venv_ok
 echo   окружение создано неподходящей версией Python — пересоздаю
@@ -31,17 +35,20 @@ echo   уже есть
 :venv_done
 
 echo.
-echo === 2/3 Зависимости (transcriber\requirements.txt) ===
+echo === 2/4 Зависимости (transcriber\requirements.txt) ===
 "%PY%" -m pip install --disable-pip-version-check --quiet -r "%ROOT%transcriber\requirements.txt" || goto fail
 echo   установлены
 
 echo.
-echo === 3/3 Модели Whisper (models\) ===
+echo === 3/4 Модели Whisper (models\) ===
 for %%M in (%MODELS%) do (
     call :get_model %%M || goto fail
 )
 
 echo.
+echo === 4/4 Qwen3-14B Q4_K_M ===
+"%PY%" "%ROOT%transcriber\prepare_qwen.py" || goto fail
+
 echo Готово. Можно открывать KamGorodPrototype\KamGorodPrototype.slnx и запускать,
 echo или собрать пакет для заказчика: build.bat
 endlocal
@@ -57,7 +64,7 @@ echo          Установите: winget install Python.Python.3.12 и отк�
 exit /b 1
 
 :get_model
-if exist "%ROOT%models\%1\model.bin" (
+if exist "%ROOT%models\%1\config.json" if exist "%ROOT%models\%1\tokenizer.json" if exist "%ROOT%models\%1\model.bin" (
     echo   %1 — уже есть
     exit /b 0
 )

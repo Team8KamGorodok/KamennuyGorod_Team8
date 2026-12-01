@@ -1,3 +1,16 @@
+## Запуск после клонирования
+
+Для разработки под Windows x64 установите .NET SDK 10 и 64-битный Python 3.10–3.12. Из корня репозитория в PowerShell выполните:
+
+```powershell
+.\setup.bat
+dotnet run --project .\KamGorodPrototype\KamGorodPrototype\KamGorodPrototype.csproj
+```
+
+Первый запуск setup требует интернета. Скрипт готовит Python-окружение, Whisper small и medium и загружает Qwen3-14B Q4_K_M в `analysis/models` (9 ГБ). Движок llama.cpp и чек-лист входят в репозиторий. Приложение само запускает локальный сервер. Для подготовки только Whisper small вместе с Qwen используйте `.\setup.bat small`.
+
+Для автономного пакета выполните `.\build.bat`. Сборка вызывает setup, пересоздаёт `build` и `dist`, включает все установленные Whisper-модели и Qwen и создаёт `dist/Prototype.zip`. Учитывайте место под исходные модели, распакованный пакет и архив. Заказчик распаковывает архив целиком и запускает `KamGorodPrototype.exe`.
+
 
 Таскборд: https://pyrus.com/t#id389922073
 

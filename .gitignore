@@ -15,6 +15,7 @@ __pycache__/
 # считал бы models/ совпадающим с папкой кода KamGorodPrototype\Models.
 # ---------- Модели Whisper (скачиваются по transcriber/README.md) ----------
 /models/
+/analysis/models/*.gguf
 
 # ---------- Данные заказчика под NDA: записи и транскрипты ----------
 /output/
@@ -34,3 +35,4 @@ __pycache__/
 # ---------- Сборка пакета (build.bat) ----------
 /dist/
 /build/
+/analysis/models/.cache/
