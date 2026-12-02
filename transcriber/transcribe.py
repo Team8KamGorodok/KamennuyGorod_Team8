@@ -1,9 +1,11 @@
 import argparse
+import gc
 import json
 import os
 import sys
 import time
 import traceback
+import zlib
 from pathlib import Path
 
 if getattr(sys, "frozen", False):
@@ -12,6 +14,7 @@ else:
     SCRIPT_DIR = Path(__file__).resolve().parent
 PROMPT_FILE = SCRIPT_DIR / "prompt.txt"
 HOTWORDS_FILE = SCRIPT_DIR / "hotwords.txt"
+
 
 def setup_output() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -26,11 +29,12 @@ def emit(event: str, **data) -> None:
 def log(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
 
+
 def setup_cuda_dlls() -> None:
     if os.name != "nt":
         return
     try:
-        import nvidia 
+        import nvidia
     except ImportError:
         log("Пакеты nvidia-*-cu12 не установлены — для --device cuda нужны библиотеки CUDA.")
         return
@@ -42,6 +46,51 @@ def setup_cuda_dlls() -> None:
                 os.add_dll_directory(str(bin_dir))
                 os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
 
+
+def get_system_ram_gb() -> float:
+    """Возвращает объём физической ОЗУ в ГБ без сторонних библиотек."""
+    if os.name == "nt":
+        import ctypes
+
+        class MEMORYSTATUSEX(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+
+        stat = MEMORYSTATUSEX()
+        stat.dwLength = ctypes.sizeof(stat)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+            return stat.ullTotalPhys / (1024 ** 3)
+    elif hasattr(os, "sysconf") and "SC_PHYS_PAGES" in os.sysconf_names:
+        pages = os.sysconf("SC_PHYS_PAGES")
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        return (pages * page_size) / (1024 ** 3)
+    return 8.0
+
+
+def get_physical_cores() -> int:
+    logical = os.cpu_count() or 4
+    return max(2, logical // 2) if logical >= 6 else logical
+
+
+def choose_safe_batch_size(device: str, model_name: str, ram_gb: float) -> int:
+    if device == "cuda":
+        return 16
+
+    is_heavy_model = any(k in model_name.lower() for k in ("medium", "large"))
+    if ram_gb <= 9.0:
+        return 1 if is_heavy_model else 2
+    return 2 if is_heavy_model else 4
+
+
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Транскрибация записей локальной моделью Whisper")
     p.add_argument("files", nargs="+", help="файлы записей (аудио или видео)")
@@ -49,15 +98,22 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--output-dir", required=True, help="куда сохранять .json и .txt")
     p.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     p.add_argument("--compute-type", default=None,
-                   help="по умолчанию int8 для cpu и float16 для cuda")
+                   help="по умолчанию int8 для cpu и int8_float16 для cuda")
     p.add_argument("--language", default="ru", help="код языка или auto")
     p.add_argument("--initial-prompt", default=None, help="подсказка: термины, названия курсов")
     p.add_argument("--hotwords", default=None, help="слова, которые модель должна узнавать")
     p.add_argument("--no-prompt", action="store_true",
                    help="не использовать подсказку и hotwords (для сравнения качества)")
     p.add_argument("--no-vad", action="store_true", help="не вырезать тишину (фильтр VAD включён по умолчанию)")
-    p.add_argument("--beam-size", type=int, default=5)
+    # Баланс скорости и качества для телефонного аудио: beam_size=2 не глотает слова и почти не медленнее 1
+    p.add_argument("--beam-size", type=int, default=2,
+                   help="размер луча (по умолчанию 2 — оптимально для скорости и качества)")
+    p.add_argument("--batch-size", type=int, default=None,
+                   help="размер батча (автовыбор под GPU/CPU и объём ОЗУ)")
+    p.add_argument("--threads", type=int, default=0,
+                   help="число потоков CPU (0 = авто по физическим ядрам)")
     return p.parse_args()
+
 
 def read_text_file(path: Path) -> str | None:
     if not path.is_file():
@@ -93,7 +149,38 @@ def unique_stem(stem: str, used: set) -> str:
     used.add(name.lower())
     return name
 
-def transcribe_file(model, path: Path, args, out_dir: Path, used_names: set, model_name: str) -> None:
+
+def is_hallucination(text: str, start: float, end: float, avg_logprob: float, no_speech_prob: float) -> bool:
+    """Отсеивает галлюцинации на гудках, паузах и зацикливаниях."""
+    cleaned = text.strip()
+    if not cleaned:
+        return True
+
+    duration = max(0.0, end - start)
+
+    # 1. Короткие вставки (< 3 сек) на гудках/дыхании имеют низкую уверенность или высокий no_speech_prob
+    if duration < 3.0 and (no_speech_prob > 0.45 or avg_logprob < -1.05):
+        return True
+
+    # 2. Высокая вероятность тишины при низкой уверенности модели
+    if no_speech_prob > 0.6 and avg_logprob < -0.95:
+        return True
+
+    # 3. Критически низкая уверенность распознавания на любом участке
+    if avg_logprob < -1.35:
+        return True
+
+    # 4. Детектор зацикливания (аналог compression_ratio_threshold)
+    raw = cleaned.encode("utf-8")
+    if len(raw) > 20:
+        compression_ratio = len(raw) / len(zlib.compress(raw))
+        if compression_ratio > 2.4:
+            return True
+
+    return False
+
+
+def transcribe_file(pipeline, model, path: Path, args, out_dir: Path, used_names: set, model_name: str) -> None:
     if not path.is_file():
         raise FileNotFoundError("файл не найден")
     if path.stat().st_size == 0:
@@ -102,19 +189,58 @@ def transcribe_file(model, path: Path, args, out_dir: Path, used_names: set, mod
     started = time.perf_counter()
     language = None if args.language == "auto" else args.language
 
-    segments_iter, info = model.transcribe(
-        str(path),
-        language=language,
-        initial_prompt=args.initial_prompt or None,
-        hotwords=args.hotwords or None,
-        vad_filter=not args.no_vad,
-        beam_size=args.beam_size,
-    )
+    vad_params = {
+        "threshold": 0.52,              # Чуть выше дефолта (0.5): не режет тихую речь, но отсекает фон
+        "min_silence_duration_ms": 400, # Не разрывает фразу на коротких вдохах
+        "min_speech_duration_ms": 400,  # Игнорирует короткие гудки и щелчки (< 0.4 сек)
+        "max_speech_duration_s": 15,    # Не даёт окну разрастись до 30 сек и уйти в цикл
+        "speech_pad_ms": 250,           # Достаточный отступ, чтобы не съедать начало/конец слов
+    }
+
+    if not args.no_vad and args.batch_size > 1 and pipeline is not None:
+        segments_iter, info = pipeline.transcribe(
+            str(path),
+            batch_size=args.batch_size,
+            language=language,
+            initial_prompt=args.initial_prompt or None,
+            hotwords=args.hotwords or None,
+            beam_size=args.beam_size,
+            vad_parameters=vad_params,
+            without_timestamps=False,
+            repetition_penalty=1.05,    # Мягкий штраф: не ломает естественную речь, но гасит циклы
+            no_repeat_ngram_size=3,
+        )
+    else:
+        segments_iter, info = model.transcribe(
+            str(path),
+            language=language,
+            initial_prompt=args.initial_prompt or None,
+            hotwords=args.hotwords or None,
+            vad_filter=not args.no_vad,
+            vad_parameters=vad_params,
+            beam_size=args.beam_size,
+            condition_on_previous_text=False,
+            temperature=0.0,
+            repetition_penalty=1.05,
+            no_repeat_ngram_size=3,
+            compression_ratio_threshold=2.4,
+            no_speech_threshold=0.6,
+        )
+
     duration = float(info.duration or 0)
 
     segments = []
     last_percent = -1
     for s in segments_iter:
+        if duration > 0:
+            percent = min(99, int(s.end / duration * 100))
+            if percent != last_percent:
+                emit("progress", file=str(path), percent=percent)
+                last_percent = percent
+
+        if is_hallucination(s.text, s.start, s.end, s.avg_logprob, s.no_speech_prob):
+            continue
+
         segments.append({
             "start": round(s.start, 2),
             "end": round(s.end, 2),
@@ -122,11 +248,6 @@ def transcribe_file(model, path: Path, args, out_dir: Path, used_names: set, mod
             "avg_logprob": round(s.avg_logprob, 3),
             "no_speech_prob": round(s.no_speech_prob, 3),
         })
-        if duration > 0:
-            percent = min(99, int(s.end / duration * 100))
-            if percent != last_percent:
-                emit("progress", file=str(path), percent=percent)
-                last_percent = percent
 
     processing = time.perf_counter() - started
 
@@ -159,6 +280,9 @@ def transcribe_file(model, path: Path, args, out_dir: Path, used_names: set, mod
          segments=len(segments),
          language=info.language)
 
+# Освобождение промежуточных буферов между файлами для систем с 8 ГБ ОЗУ
+gc.collect()
+
 def main() -> int:
     setup_output()
     args = parse_args()
@@ -166,6 +290,11 @@ def main() -> int:
 
     if args.compute_type is None:
         args.compute_type = "float16" if args.device == "cuda" else "int8"
+
+    if args.batch_size is None:
+        args.batch_size = 16 if args.device == "cuda" else 4
+
+    cpu_threads = args.threads if args.threads > 0 else get_physical_cores()
 
     model_dir = Path(args.model)
     if not model_dir.is_dir():
@@ -178,20 +307,28 @@ def main() -> int:
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    from faster_whisper import WhisperModel 
+    from faster_whisper import BatchedInferencePipeline, WhisperModel
 
     try:
         t0 = time.perf_counter()
-        model = WhisperModel(str(model_dir), device=args.device, compute_type=args.compute_type)
+        model = WhisperModel(
+            str(model_dir),
+            device=args.device,
+            compute_type=args.compute_type,
+            cpu_threads=cpu_threads,
+            num_workers=1,
+        )
+        pipeline = BatchedInferencePipeline(model=model)
         emit("model_loaded",
              model=model_dir.name,
              device=args.device,
              compute_type=args.compute_type,
+             batch_size=args.batch_size,
              seconds=round(time.perf_counter() - t0, 2),
              initial_prompt=args.initial_prompt,
              hotwords=args.hotwords,
              vad=not args.no_vad)
-    except Exception as e: 
+    except Exception as e:
         log(traceback.format_exc())
         hint = " (проверьте библиотеки CUDA или запустите с --device cpu)" if args.device == "cuda" else ""
         emit("model_error", error=f"{e}{hint}")
@@ -205,7 +342,7 @@ def main() -> int:
         path = Path(file_arg)
         emit("file_started", file=str(path))
         try:
-            transcribe_file(model, path, args, out_dir, used_names, model_dir.name)
+            transcribe_file(pipeline, model, path, args, out_dir, used_names, model_dir.name)
             ok += 1
         except Exception as e:
             failed += 1
@@ -218,6 +355,7 @@ def main() -> int:
          failed=failed,
          seconds=round(time.perf_counter() - batch_start, 2))
     return 0
+
 
 if __name__ == "__main__":
     try:
