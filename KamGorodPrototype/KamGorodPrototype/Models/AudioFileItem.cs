@@ -1,4 +1,4 @@
-﻿namespace KamGorodPrototype.Models
+namespace KamGorodPrototype.Models
 {
     /// <summary>
     /// Состояние файла в списке.
@@ -48,12 +48,12 @@
         public string? TxtPath { get; set; }
         public string? JsonPath { get; set; }
 
-        /// <summary>Какой моделью распознан (small, medium…).</summary>
+        /// <summary>Какой моделью распознан.</summary>
         public string? Model { get; set; }
 
         /// <summary>
         /// Файл попадёт в запуск выбранной моделью: новый, с ошибкой
-        /// или уже распознанный, но другой моделью (для сравнения small / medium).
+        /// или уже распознанный, но другой моделью.
         /// </summary>
         public bool CanRunWith(string model) =>
             Status is FileStatus.Added or FileStatus.Error ||
@@ -63,7 +63,7 @@
         {
             FileStatus.Added => "Добавлен",
             FileStatus.Queued => "В очереди",
-            FileStatus.Processing => $"В работе {Progress}%",
+            FileStatus.Processing => Progress > 0 ? $"В работе {Progress}%" : "Распознавание…",
             FileStatus.Done => "Готово",
             FileStatus.Error => "Ошибка: " + Error,
             _ => Status.ToString()

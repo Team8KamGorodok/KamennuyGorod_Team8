@@ -36,3 +36,4 @@ __pycache__/
 /dist/
 /build/
 /analysis/models/.cache/
+/transcriber/.venv-gigaam/
