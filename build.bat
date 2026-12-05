@@ -35,7 +35,7 @@ echo === 3/6 Сборка transcribe.exe (Python внутри) ===
 "%PY%" -m pip install --quiet pyinstaller==6.22.3 || goto fail
 "%PY%" -m PyInstaller --noconfirm --clean --onedir --console --name transcribe ^
     --distpath "%PKG%\transcriber" --workpath "%WORK%\pyinstaller" --specpath "%WORK%" ^
-    --collect-all gigaam --collect-all hydra --collect-all torchaudio --collect-all onnxruntime ^
+    --collect-all sherpa_onnx --collect-all sherpa_onnx_core --collect-all gigaam --collect-all hydra --collect-all torchaudio --collect-all onnxruntime ^
     "%ROOT%transcriber\transcribe.py" || goto fail
 
 echo.

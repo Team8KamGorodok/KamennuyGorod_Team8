@@ -39,7 +39,7 @@ namespace KamGorodPrototype.Services
         /// <summary>Проверяет локальный комплект GigaAM-v4.</summary>
         public IReadOnlyList<string> FindModels()
         {
-            string[] required = { "v4_rnnt.ckpt", "vad.ckpt", "v4_rnnt_raw_tokenizer.model", "v4_rnnt_e2e_tokenizer.model", "ffmpeg.exe" };
+            string[] required = { "v4_rnnt.ckpt", "vad.ckpt", "v4_rnnt_raw_tokenizer.model", "v4_rnnt_e2e_tokenizer.model", "ffmpeg.exe", "speaker-segmentation.onnx", "speaker-embedding.onnx" };
             return required.All(file => File.Exists(Path.Combine(ModelDir(DefaultModel), file)))
                 ? new[] { DefaultModel } : Array.Empty<string>();
         }
