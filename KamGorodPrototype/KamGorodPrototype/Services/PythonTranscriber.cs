@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Text;
 
 namespace KamGorodPrototype.Services
@@ -6,13 +6,13 @@ namespace KamGorodPrototype.Services
     /// <summary>
     /// Запускает распознавание и передаёт его события в форму.
     /// Готовый пакет для заказчика: transcriber\transcribe\transcribe.exe (Python внутри, собран build.bat).
-    /// Разработка: transcriber\.venv\Scripts\python.exe + transcriber\transcribe.py.
+    /// Разработка: transcriber\.venv-gigaam\Scripts\python.exe + transcriber\transcribe.py.
     /// Один запуск = один пакет файлов: модель загружается один раз на весь пакет.
     /// </summary>
     public sealed class PythonTranscriber
     {
         /// <summary>Модель, выбранная по умолчанию, если она есть в папке models\.</summary>
-        public const string DefaultModel = "small";
+        public const string DefaultModel = "GigaAM-v4-RNNT";
 
         public PythonTranscriber(string repoRoot)
         {
@@ -22,7 +22,7 @@ namespace KamGorodPrototype.Services
         // ---------- Пути (все — от корня репозитория) ----------
 
         public string RepoRoot { get; }
-        public string PythonExe => Path.Combine(RepoRoot, "transcriber", ".venv", "Scripts", "python.exe");
+        public string PythonExe => Path.Combine(RepoRoot, "transcriber", ".venv-gigaam", "Scripts", "python.exe");
         public string ScriptPath => Path.Combine(RepoRoot, "transcriber", "transcribe.py");
         public string PackagedExe => Path.Combine(RepoRoot, "transcriber", "transcribe", "transcribe.exe");
 
@@ -33,21 +33,15 @@ namespace KamGorodPrototype.Services
 
         public string ModelDir(string model) => Path.Combine(ModelsRoot, model);
 
-        /// <summary>Результаты каждой модели — в своей папке: output\small, output\medium.</summary>
+        /// <summary>Результаты каждой модели — в своей папке: output\GigaAM-v4-RNNT.</summary>
         public string OutputDirFor(string model) => Path.Combine(OutputDir, model);
 
-        /// <summary>Модели в папке models\: подпапки с model.bin, от меньшей к большей (small, medium…).</summary>
+        /// <summary>Проверяет локальный комплект GigaAM-v4.</summary>
         public IReadOnlyList<string> FindModels()
         {
-            if (!Directory.Exists(ModelsRoot))
-                return Array.Empty<string>();
-
-            return new DirectoryInfo(ModelsRoot).GetDirectories()
-                .Select(d => new FileInfo(Path.Combine(d.FullName, "model.bin")))
-                .Where(f => f.Exists)
-                .OrderBy(f => f.Length)
-                .Select(f => f.Directory!.Name)
-                .ToList();
+            string[] required = { "v4_rnnt.ckpt", "vad.ckpt", "v4_rnnt_raw_tokenizer.model", "v4_rnnt_e2e_tokenizer.model", "ffmpeg.exe" };
+            return required.All(file => File.Exists(Path.Combine(ModelDir(DefaultModel), file)))
+                ? new[] { DefaultModel } : Array.Empty<string>();
         }
 
         /// <summary>
@@ -78,11 +72,11 @@ namespace KamGorodPrototype.Services
             }
 
             if (!File.Exists(PythonExe))
-                return $"Не найдено окружение Python:\n{PythonExe}\n\nСоздайте его по инструкции transcriber\\README.md.";
+                return $"Не найдено окружение Python:\n{PythonExe}\n\nВыполните setup.bat.";
             if (!File.Exists(ScriptPath))
                 return $"Не найден скрипт:\n{ScriptPath}";
             if (FindModels().Count == 0)
-                return $"Не найдено ни одной модели в папке:\n{ModelsRoot}\n\nСкачайте модель, например: hf download Systran/faster-whisper-small --local-dir models\\small";
+                return $"Не найдено ни одной модели в папке:\n{ModelsRoot}\n\nВыполните setup.bat.";
             return null;
         }
 

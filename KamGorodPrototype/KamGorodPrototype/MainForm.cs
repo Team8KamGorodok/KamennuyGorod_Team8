@@ -1,4 +1,4 @@
-﻿using KamGorodPrototype.Models;
+using KamGorodPrototype.Models;
 using KamGorodPrototype.Services;
 
 namespace KamGorodPrototype{
@@ -508,7 +508,7 @@ namespace KamGorodPrototype{
                     break;
 
                 case FileStatus.Processing:
-                    AppendColored($"Идёт распознавание… {item.Progress}%", SystemColors.GrayText);
+                    AppendColored(item.Progress > 0 ? $"Идёт распознавание… {item.Progress}%" : "Идёт распознавание GigaAM…", SystemColors.GrayText);
                     break;
 
                 default:
