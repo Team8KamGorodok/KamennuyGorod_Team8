@@ -38,6 +38,8 @@ echo.
 echo === 3/4 GigaAM-v4 RNNT + VAD ===
 "%PY%" "%ROOT%transcriber\prepare_gigaam.py" || goto fail
 
+"%PY%" "%ROOT%transcriber\prepare_speakers.py" || goto fail
+
 echo === 4/4 Qwen3-14B Q4_K_M ===
 "%PY%" "%ROOT%transcriber\prepare_qwen.py" || goto fail
 
