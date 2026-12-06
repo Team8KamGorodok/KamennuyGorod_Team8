@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -8,7 +8,7 @@ using System.Text.Json;
 namespace KamGorodPrototype.Services;
 
 internal sealed partial class QwenServer : IDisposable{
-    private const string ModelFileName = "Qwen3-14B-Q4_K_M.gguf";
+    private const string ModelFileName = "qwen2.5-14b-instruct-q4_k_m-00001-of-00003.gguf";
     private const string ModelAlias = "kamgorod-qwen";
     private const int ContextSize = 16384;
     private const int GroupAnswerTokens = 1536;
@@ -183,8 +183,8 @@ internal sealed partial class QwenServer : IDisposable{
     public event Action<string>? AnalysisStageChanged;
     public event Action<string>? Diagnostic;
 
-    private sealed record Segment(int Id, string Time, string Text, string? Attribution){
-        public string Input => Attribution is null ? $"{Id}|{Text}" : $"{Id}|{Attribution}|{Text}";
+    private sealed record Segment(int Id, string Time, string Text){
+        public string Input => $"{Id}|{Text}";
     }
 
     private static async Task<Segment[]> ReadSegmentsAsync(string jsonPath, CancellationToken token) {
@@ -200,12 +200,7 @@ internal sealed partial class QwenServer : IDisposable{
                 continue;
             double start = segment.GetProperty("start").GetDouble();
             double end = segment.GetProperty("end").GetDouble();
-            string? attribution = null;
-            if (segment.TryGetProperty("role", out var role)){
-                string? speaker = segment.TryGetProperty("speaker_id", out var idValue) ? idValue.GetString() : null;
-                attribution = $"{speaker ?? "?"}/{role.GetString()}";
-            }
-            lines.Add(new Segment(id, $"[{FormatTime(start)}-{FormatTime(end)}]", text.Trim(), attribution));
+            lines.Add(new Segment(id, $"[{FormatTime(start)}-{FormatTime(end)}]", text.Trim()));
         }
         if (lines.Count == 0)
             throw new InvalidDataException("В звонке нет распознанной речи.");
@@ -249,7 +244,7 @@ internal sealed partial class QwenServer : IDisposable{
     }
 
     private static object[] MakeMessages(string instruction, string text) => new object[]{
-        new { role = "system", content = instruction + "\nЕсли у реплики есть разметка SPEAKER/роль, учитывай её как предположение. При неопределённом или противоречивом авторстве, когда от него зависит оценка, ставь Д (недостаточно данных). В режиме извлечения событий укажи неизвестного автора." },
+        new { role = "system", content = instruction },
         new { role = "user", content = "Транскрипт звонка:\n" + text }
         };
 
