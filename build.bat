@@ -40,25 +40,16 @@ echo === 3/6 Сборка transcribe.exe (Python внутри) ===
 
 echo.
 echo === 4/6 Подсказка, ключевые слова и модели ===
-copy /y "%ROOT%transcriber\prompt.txt" "%PKG%\transcriber\" >nul || goto fail
-copy /y "%ROOT%transcriber\hotwords.txt" "%PKG%\transcriber\" >nul || goto fail
-for /d %%M in ("%ROOT%models\*") do (
-    if exist "%%M\model.bin" (
-        echo   модель %%~nxM
-        robocopy "%%M" "%PKG%\models\%%~nxM" /E /XD .cache /NFL /NDL /NJH /NJS /NP >nul
-        if errorlevel 8 goto fail
-    )
-)
-=======
 if not exist "%ROOT%analysis\runtime\llama-server.exe" goto fail
 mkdir "%PKG%\analysis\models" || goto fail
 copy /y "%ROOT%analysis\checklist.txt" "%PKG%\analysis\" >nul || goto fail
-copy /y "%ROOT%analysis\models\Qwen3-14B-Q4_K_M.gguf" "%PKG%\analysis\models\" >nul || goto fail
+for %%I in (00001 00002 00003) do (
+    copy /y "%ROOT%analysis\models\qwen2.5-14b-instruct-q4_k_m-%%I-of-00003.gguf" "%PKG%\analysis\models\" >nul || goto fail
+)
 robocopy "%ROOT%analysis\runtime" "%PKG%\analysis\runtime" /E /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 goto fail
 robocopy "%ROOT%models\GigaAM-v4-RNNT" "%PKG%\models\GigaAM-v4-RNNT" /E /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 goto fail
->>>>>>> main
 
 echo.
 echo === 5/6 Проверка transcribe.exe (загрузка каждой модели) ===

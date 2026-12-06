@@ -7,9 +7,9 @@
 dotnet run --project .\KamGorodPrototype\KamGorodPrototype\KamGorodPrototype.csproj
 ```
 
-Первый запуск setup требует Git и интернета. Устанавливаются CPU-версия GigaAM-v4 RNN-T, VAD, FFmpeg и Qwen3-14B Q4_K_M. После подготовки распознавание работает локально. Результаты GigaAM сохраняются в output/GigaAM-v4-RNNT.
+Первый запуск setup требует Git и интернета. Устанавливаются CPU-версия GigaAM-v4 RNN-T, VAD, FFmpeg, модели разделения голосов и три части Qwen2.5-14B-Instruct Q4_K_M. После подготовки распознавание работает локально. Результаты GigaAM сохраняются в output/GigaAM-v4-RNNT.
 
-Для автономного пакета выполните `.\build.bat`. Сборка вызывает setup, пересоздаёт `build` и `dist`, включает GigaAM с VAD и FFmpeg и Qwen и создаёт `dist/Prototype.zip`. 
+Для автономного пакета выполните `.\build.bat`. Сборка вызывает setup, пересоздаёт `build` и `dist`, включает GigaAM с VAD и FFmpeg, модели разделения голосов и Qwen 2.5 и создаёт `dist/Prototype.zip`.
 
 
 Таскборд: https://pyrus.com/t#id389922073
