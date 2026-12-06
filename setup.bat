@@ -10,6 +10,10 @@ set "PYCHECK=import sys, struct; sys.exit(0 if (3, 10) <= sys.version_info[:2] <
 
 
 dotnet restore "%ROOT%KamGorodPrototype\KamGorodPrototype\KamGorodPrototype.csproj" || goto fail
+if not exist "%ROOT%analysis\checklist.txt" if exist "%ROOT%.git" (
+    echo Восстановление analysis\checklist.txt из индекса Git...
+    git -C "%ROOT%." checkout-index -- analysis/checklist.txt
+)
 for %%F in ("analysis\checklist.txt" "analysis\runtime\llama-server.exe") do (
     if not exist "%ROOT%%%~F" (
         echo [ОШИБКА] Отсутствует файл "%ROOT%%%~F"
