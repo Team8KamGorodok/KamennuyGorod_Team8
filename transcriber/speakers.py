@@ -1,5 +1,6 @@
-"""Offline acoustic diarization, timestamp alignment and conservative role attribution."""
+import os
 import re
+from pathlib import Path
 from dataclasses import dataclass
 
 import numpy as np
@@ -11,18 +12,55 @@ import sherpa_onnx as sherpa
 UNKNOWN = "не определено"
 ROLE_CUES = {
     "менеджер": (
-        r"\bменя зовут\b.{1,55}\b(?:образовательный центр|из образовательного центра)\b.{0,10}каменн\w* город",
-        r"\b(?:звоню|звоним|беспокоит|представляю)\b.{0,65}\bкаменн\w* город",
-        r"\b(?:предлагаем|проводим|организуем)\s+(?:вам\s+)?(?:курсы|обучение|переподготовку)",
-        r"\b(?:могу|можем)\s+(?:вам\s+)?(?:направить|отправить|выслать)\s+(?:вам\s+)?(?:коммерческое предложение|программу обучения)",
+        (10, r"(?:меня зовут|звоню|образовательный центр).{0,70}каменн\w* город"),
+        (5, r"(?:предлагаем|проводим|организуем).{0,35}(?:обучение|курсы|программы)"),
+        (4, r"сколько у вас.{0,25}(?:педагог|учител|сотрудник)"),
+        (5, r"(?:могу|давайте).{0,25}(?:направ|отправ|пришл).{0,35}(?:предложение|прайс|программ)"),
+        (4, r"(?:могу услышать|можно услышать|могу вас слышать|соедините меня)"),
     ),
     "клиент": (
-        r"\b(?:можете|можно)\s+(?:мне|нам)\s+(?:прислать|отправить|направить)\s+(?:прайс|предложение|программу)",
-        r"\b(?:наши|наших)\s+(?:педагоги|педагогов|учителя|учителей)\b",
-        r"\b(?:мы|у нас)\b.{0,35}\b(?:учимся|обучаемся|проходим обучение)\b",
-        r"\b(?:пришлите|направьте|отправьте)\s+(?:нам|мне)\s+(?:ваше\s+)?(?:предложение|программу|прайс)",
+        (6, r"(?:пришлите|скиньте|направьте|отправьте|можете.{0,24}(?:слать|править|скинуть)).{0,40}(?:прайс|цен|предложение|стоимость|программ)"),
+        (4, r"(?:наши|у нас).{0,25}(?:педагог|учител|воспитател)"),
+        (4, r"(?:у нас|мы).{0,30}(?:учимся|обучаемся|проходим обучение|нет бюджета)"),
+        (4, r"сколько (?:будет )?стоит.{0,25}(?:курс|обучение)"),
+    ),
+    "секретарь": (
+        (10, r"\b(?:соединяю|соединю|переключаю|переключу|переведу звонок)\b"),
+        (6, r"(?:директор\w*|руководител\w*|ее|его) (?:сегодня )?(?:нет|не будет|на совещании)"),
+        (3, r"представьтесь|кто (?:ее |его )?спрашивает|как вас представить"),
     ),
 }
+
+
+def assign_roles(rows):
+    evidence = {}
+    for row in rows:
+        voice = row["speaker_id"]
+        if voice is None:
+            continue
+        votes = evidence.setdefault(voice, {role: {} for role in ROLE_CUES})
+        text = row["text"].lower().replace("ё", "е")
+        for role, rules in ROLE_CUES.items():
+            for weight, pattern in rules:
+                if re.search(pattern, text):
+                    votes[role][pattern] = weight
+        if row["start"] < 30 and re.search(r"представьтесь|кто (?:ее |его )?спрашивает", text):
+            votes["секретарь"]["opening"] = 1
+
+    decisions = {}
+    for voice, votes in evidence.items():
+        ranked = sorted(((sum(v.values()), role) for role, v in votes.items()), reverse=True)
+        best, role = ranked[0]
+        second = ranked[1][0]
+        if best >= 4 and best - second >= 3 and second < 6:
+            decisions[voice] = (role, round((best - second) / (best + 3), 2), "weighted_rules")
+        else:
+            decisions[voice] = (UNKNOWN, 0, "conflict" if second else "insufficient")
+    for row in rows:
+        role, confidence, source = decisions.get(row["speaker_id"], (UNKNOWN, 0, "no_voice"))
+        if role == "менеджер" and re.search(r"\bслушаю(?: вас)?[.!]?$", row["text"].lower()):
+            role, confidence, source = UNKNOWN, 0, "conflict"
+        row.update(role=role, role_confidence=confidence, role_source=source)
 
 
 @dataclass
@@ -34,19 +72,30 @@ class Turn:
 
 
 class Diarizer:
-    """One segmentation pass per 8 s, one embedding per local voice per window."""
-    def __init__(self, directory):
+    def __init__(self, directory, threads=2, device="cpu"):
         opts = ort.SessionOptions()
-        opts.intra_op_num_threads = 2
-        self.seg = ort.InferenceSession(str(directory / "speaker-segmentation.onnx"), opts,
-                                        providers=["CPUExecutionProvider"])
-        self.emb = sherpa.SpeakerEmbeddingExtractor(sherpa.SpeakerEmbeddingExtractorConfig(
-            model=str(directory / "speaker-embedding.onnx"), num_threads=2))
+        opts.intra_op_num_threads = min(threads, 4)
+        providers = ["CPUExecutionProvider"]
+        if device == "cuda" and "CUDAExecutionProvider" in ort.get_available_providers():
+            providers.insert(0, "CUDAExecutionProvider")
+        path = str(directory / "speaker-segmentation.onnx")
+        try:
+            self.seg = ort.InferenceSession(path, opts, providers=providers)
+        except (RuntimeError, ValueError):
+            if len(providers) == 1:
+                raise
+            self.seg = ort.InferenceSession(path, opts, providers=["CPUExecutionProvider"])
+        # Sherpa needs an ASCII filename on Windows.
+        previous = Path.cwd()
+        try:
+            os.chdir(directory)
+            self.emb = sherpa.SpeakerEmbeddingExtractor(sherpa.SpeakerEmbeddingExtractorConfig(
+                model="speaker-embedding.onnx", num_threads=opts.intra_op_num_threads))
+        finally:
+            os.chdir(previous)
 
     def process(self, samples, speech):
         rate = 16000
-        # The supplied pyannote model outputs silence, three single voices,
-        # then three overlapping pairs. Local voice indexes reset every window.
         turns, vectors, lengths = [], [], []
         for offset in range(0, len(samples), 8 * rate):
             start, end = offset / rate, min(offset / rate + 8, len(samples) / rate)
@@ -86,12 +135,15 @@ class Diarizer:
 
         if not vectors:
             return turns
-        # Average-link clustering of local embeddings by cosine similarity.
         matrix = np.array(vectors)
         similarity = matrix @ matrix.T
         np.fill_diagonal(similarity, -np.inf)
         clusters = [[i] for i in range(len(matrix))]
-        while similarity.max() >= 0.32:
+        threshold = 0.32
+        if len(matrix) >= 8:
+            typical = np.median(similarity.max(axis=1))
+            threshold = float(np.clip(typical * 0.55, 0.29, 0.36))
+        while similarity.max() >= threshold:
             i,j = np.unravel_index(similarity.argmax(), similarity.shape)
             ni,nj = len(clusters[i]),len(clusters[j])
             merged = (ni * similarity[i] + nj * similarity[j]) / (ni + nj)
@@ -135,9 +187,6 @@ def annotate(segments, turns):
             blocked.append(simultaneous / length >= 0.35 or len(by_voice) > 1)
             label = max(by_voice, key=by_voice.get) if by_voice else None
             labels.append(label if by_voice.get(label, 0) >= 0.35 * length else None)
-
-        # Bridge brief gaps in acoustic coverage inside one ASR phrase only.
-        # Conflicting neighbours or marked simultaneous speech stay ambiguous.
         i = 0
         while i < len(words):
             if labels[i] is not None or blocked[i]:
@@ -153,6 +202,16 @@ def annotate(segments, turns):
             if span <= 0.85 and (left == right or i == 0 or j == len(words)):
                 labels[i:j] = [left if left is not None else right] * (j-i)
             i = j
+        original = labels.copy()
+        for k in range(1, len(words) - 1):
+            if any(blocked[k-1:k+2]) or original[k-1] is None or original[k-1] != original[k+1]:
+                continue
+            if words[k+1].start - words[k-1].end > 0.45:
+                continue
+            if re.search(r"[.!?]$", words[k-1].text.strip()) or re.fullmatch(
+                    r"(да|нет|ага|угу|алло|хорошо)\W*", words[k].text.strip().lower()):
+                continue
+            labels[k] = original[k-1]
 
         i = 0
         while i < len(words):
@@ -166,16 +225,40 @@ def annotate(segments, turns):
                                  speaker_id=f"SPEAKER_{speaker:02d}" if speaker is not None else None,
                                  text=text.strip()))
             i = j
+    for left, middle, right in zip(rows, rows[1:], rows[2:]):
+        if (middle["speaker_id"] is None and left["speaker_id"] is not None
+                and left["speaker_id"] == right["speaker_id"]
+                and right["start"] - left["end"] <= 1.1
+                and not re.search(r"[.!?]$", left["text"])
+                and middle["text"].isalpha()
+                and middle["text"].lower() not in {"да", "нет", "ага", "угу", "алло"}):
+            middle["speaker_id"] = left["speaker_id"]
 
-    cues = {}
+    merged = []
     for row in rows:
-        if row["speaker_id"] is None:
-            continue
-        roles = cues.setdefault(row["speaker_id"], set())
-        for role, patterns in ROLE_CUES.items():
-            if any(re.search(p, row["text"].lower()) for p in patterns):
-                roles.add(role)
-    for row in rows:
-        roles = cues.get(row["speaker_id"], set())
-        row["role"] = next(iter(roles)) if len(roles) == 1 else UNKNOWN
-    return rows
+        if merged:
+            prev = merged[-1]
+            gap = row["start"] - prev["end"]
+            if (prev["start"] < 30 and 0 <= gap <= 0.55 and prev["text"].endswith(",")
+                    and re.fullmatch(r"слушаю[.!]?", row["text"], re.I)):
+                prev.update(text=prev["text"] + " " + row["text"], end=row["end"], speaker_id=None)
+                continue
+            if (prev["speaker_id"] is None and 0 <= gap <= 0.55
+                    and re.fullmatch(r"представьтесь,?", prev["text"], re.I)
+                    and re.fullmatch(r"пожалуйста[.!?]?", row["text"], re.I)):
+                prev["speaker_id"] = row["speaker_id"]
+            if (prev["speaker_id"] == row["speaker_id"] and 0 <= gap <= 0.55
+                    and row["end"] - prev["start"] <= 18
+                    and not re.search(r"[.!?]$", prev["text"])):
+                prev["text"] += " " + row["text"]
+                prev["end"] = row["end"]
+                continue
+        merged.append(row)
+    assign_roles(merged)
+    for index, row in enumerate(merged[:3]):
+        if (row["start"] < 10 and row["speaker_id"] is None
+                and re.search(r", слушаю[.!]?$", row["text"], re.I)
+                and any(r["role"] == "секретарь" and r["start"] < 30
+                        for r in merged[index+1:index+4])):
+            row.update(role="секретарь", role_confidence=0.5, role_source="opening_context")
+    return merged

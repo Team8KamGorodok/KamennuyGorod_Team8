@@ -1,4 +1,3 @@
-"""Install offline diarization assets alongside GigaAM."""
 from pathlib import Path
 import shutil
 import tarfile
