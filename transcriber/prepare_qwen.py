@@ -1,4 +1,3 @@
-"""Prepare the exact split GGUF shards consumed by QwenServer on developer machines."""
 import hashlib
 from pathlib import Path
 
@@ -6,8 +5,6 @@ from huggingface_hub import hf_hub_download
 
 REPO_ID = "Qwen/Qwen2.5-14B-Instruct-GGUF"
 DIRECTORY = Path(__file__).resolve().parents[1] / "analysis" / "models"
-
-# Filename -> SHA256 checksum for each split part
 SHARDS = {
     "qwen2.5-14b-instruct-q4_k_m-00001-of-00003.gguf": (
         "a09ea5e7b1eafb1b30b241726c3cc3c905c96f14ad41e246ffa5f44e53904f68"

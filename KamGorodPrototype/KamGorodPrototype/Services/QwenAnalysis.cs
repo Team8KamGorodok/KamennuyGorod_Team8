@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -6,19 +7,19 @@ namespace KamGorodPrototype.Services;
 
 internal sealed partial class QwenServer {
     private const string CompactFormat = """
-        Технический формат ответа имеет приоритет. Только запрошенные коды, строка на код:
-        код|статус|балл|номера реплик через запятую либо -
-        В = выполнено, Ч = частично выполнено, Н = не выполнено, П = неприменимо, Д = недостаточно данных.
-        Балл только по шкале критерия, иначе -. Для В и Ч обязательны номера доказательств.
-        Пример формата: A5.2|В|-|17
-        Цитаты и время приложение добавит само. Для Ч, П, Д добавь пятое поле с короткой причиной.
-        Для Н в пятом поле предложи конкретное действие. Для Д по A1 при отсутствии карточки и
-        сведений в звонке пиши КАРТА. Для П по A3 при отсутствии возражения пиши БЕЗВОЗР.
+        Верни только факты по схеме. Каждое поле факта — массив номеров исходных реплик, [] если подтверждения нет.
+        opportunity: yes если ситуация возникла и была возможность действовать, no если нет ситуации или возможности,
+        unknown если запись неоднозначна. context — номера реплик, показывающих возможность или препятствие.
+        При пропуске укажи в context эпизод, где менеджер мог действовать. Не считай пропуском обрыв разговора.
+        first и second проверяй отдельно. Для A3 нужны возражение и реакция именно на него. Если жалоб нет, no.
+        Для A2.3 excluded только при явном ответе, что в ИРО не обучаются, тогда first и second пусты.
+        Учитывай соседние реплики, включай все части разорванной фразы. Связывай факты только в одном контексте.
+        Примеры ниже не являются доказательствами. Используй только номера из разговора. Баллы и текст не выводи.
         """;
 
     private static readonly Dictionary<string,string> Statuses = new(){
         ["В"]="Выполнено", ["Ч"]="Частично выполнено", ["Н"]="Не выполнено",
-        ["П"]="Неприменимо", ["Д"]="Недостаточно данных"
+        ["П"]="Неприменимо", ["Д"]="Не удалось оценить"
     };
 
     // Локальный лексический поиск: редкие совпадения важнее частых слов.
@@ -41,7 +42,7 @@ internal sealed partial class QwenServer {
                 Index = index, Score = words.Sum(word => weights.GetValueOrDefault(word)) / Math.Sqrt(Math.Max(1, words.Count))
             }).Where(hit => hit.Score > 0).OrderByDescending(hit => hit.Score).Take(3);
             foreach (var hit in best){
-                for (int i = Math.Max(0, hit.Index - 2); i <= Math.Min(segments.Length - 1, hit.Index + 2); i++)
+                for (int i = Math.Max(0, hit.Index - 3); i <= Math.Min(segments.Length - 1, hit.Index + 3); i++)
                     selected.Add(i);
             }
         }
@@ -72,55 +73,106 @@ internal sealed partial class QwenServer {
             return (path, await File.ReadAllTextAsync(path, token));
         }
         var rows = new Dictionary<string,string>();
+        var scores = new Dictionary<string,string>();
+        var decisions = new Dictionary<string,string>();
         var lookup = segments.ToDictionary(s => s.Id);
-        rows["C3"] = $"C3 | {criteria["C3"]} | Недостаточно данных | — | Для оценки пауз требуется аудио.";
-        async Task<bool> RequestRows(string instruction, string input, string[] codes, int budget, HashSet<int>? selected = null,
-            Dictionary<string, HashSet<int>>? anchors = null){
-            string prompt = instruction + "\n" + CompactFormat + "\nОцени только: " + string.Join(", ", codes);
-            if (selected != null) prompt += "\nПеред тобой только подборка. Верни только полностью подтверждённые В. Если таких нет, ответь одним знаком -.";
-            if (!await FitsAsync(prompt, input, budget, token)) return false;
-            bool AcceptLine(string line){
-                var f = line.Trim().Trim('|').Split('|', StringSplitOptions.TrimEntries);
-                if (f.Length is < 4 or > 5 || !codes.Contains(f[0]) || !Statuses.TryGetValue(f[1], out var status)
-                    || !Regex.IsMatch(f[2], @"^(?:[012]|—|-)$") || (selected != null && f[1] != "В")) return false;
-                var ids = new List<int>();
-                if (f[3] is not ("-" or "—")){
-                    var parts = f[3].Split(',', StringSplitOptions.TrimEntries);
-                    foreach (var part in parts){
-                        if (int.TryParse(part, out int id) && lookup.ContainsKey(id) && (selected == null || selected.Contains(id)))
-                            ids.Add(id);
-                    }
-                    if (ids.Count != parts.Length) return false;
-                }
-                if (f[1] is "В" or "Ч" && ids.Count == 0) return false;
-                if (anchors != null && (!ids.Any(anchors[f[0]].Contains) ||
-                    !(f[0] == "A1.2" ? f[2] == "2" : f[2] is "-" or "—"))) return false;
-                string note = f.Length == 5 ? f[4] : "";
-                if (f[1] != "В" && string.IsNullOrWhiteSpace(note)) return false;
-                note = note switch {
-                    "КАРТА" => "В звонке не уточнено. Карточка клиента недоступна.",
-                    "БЕЗВОЗР" => "Клиент не озвучил возражения.",
-                    _ => note
-                };
-                var quotes = ids.Distinct().Select(id => $"{lookup[id].Time} «{lookup[id].Text}»");
-                string reason = string.Join(" ", quotes.Append(note)).Trim().Replace("|", "\\|");
-                return rows.TryAdd(f[0], $"{f[0]} | {criteria[f[0]]} | {status} | {(f[2] == "-" ? "—" : f[2])} | {reason}");
+        rows["C3"] = $"C3 | {criteria["C3"]} | Не удалось оценить | Для оценки пауз требуется аудио.";
+        async Task<bool> RequestRows(string instruction, string input, string[] codes, int budget,
+            HashSet<int>? selected = null, Dictionary<string, HashSet<int>>? anchors = null,
+            bool summaryOnly = false){
+            string prompt = instruction + "\n" + CompactFormat + "\nТолько " + string.Join(", ", codes);
+            if (selected != null || summaryOnly) prompt += "\nИсточник неполный. Если нет подтверждения, укажи unknown.";
+            foreach (var code in codes){
+                var rule = FactRules[code];
+                prompt += $"\n{code}: first={rule.First}";
+                if (rule.Second != null) prompt += $", second={rule.Second}";
+                prompt += $". Пример: {rule.Example}";
             }
-            int initialCount = rows.Count;
-            await GenerateAsync(prompt, input, budget, token, acceptLine: line => {
-                bool accepted = AcceptLine(line);
-                if (accepted) AnalysisStageChanged?.Invoke($"получено оценок {rows.Count}/29");
-                return accepted;
-            }, allReceived: () => rows.Count - initialCount == codes.Length);
+            if (!await FitsAsync(prompt, input, budget, token)) return false;
+            var properties = codes.ToDictionary(code => code, FactSchema);
+            var schema = new { type = "object", properties, required = properties.Keys.ToArray(), additionalProperties = false };
+            string? answer = await GenerateAsync(prompt, input, budget, token, schema);
+            if (answer == null) return true;
+            JsonElement root;
+            try { root = JsonSerializer.Deserialize<JsonElement>(answer); }
+            catch (JsonException) {
+                Diagnostic?.Invoke("Некорректный JSON: " + string.Join(", ", codes));
+                return true;
+            }
+            if (root.ValueKind != JsonValueKind.Object) return true;
+            foreach (string code in codes){
+                if (!root.TryGetProperty(code, out var item) || item.ValueKind != JsonValueKind.Object ||
+                    !item.TryGetProperty("opportunity", out var opportunity)){
+                    Diagnostic?.Invoke($"{code}: отсутствуют поля ответа");
+                    continue;
+                }
+                var rule = FactRules[code];
+                string status;
+                var details = new List<string>();
+                try {
+                    var context = ReadIds(item, "context", lookup, selected);
+                    var first = ReadIds(item, "first", lookup, selected);
+                    var second = rule.Second == null ? Array.Empty<int>() : ReadIds(item, "second", lookup, selected);
+                    var excluded = code == "A2.3" ? ReadIds(item, "excluded", lookup, selected) : Array.Empty<int>();
+                    status = Decide(code, opportunity.ToString(), context, first, second, excluded, lookup, summaryOnly);
+                    if (selected != null && status != "В") continue;
+                    if (anchors != null && !first.Any(anchors[code].Contains)) continue;
+                    void Cite(string label, int[] ids){
+                        if (ids.Length == 0) return;
+                        var quotes = ids.Select(id => $"{lookup[id].Time} «{lookup[id].Text.ReplaceLineEndings(" ")}»");
+                        details.Add(label + " — " + string.Join(" ", quotes));
+                    }
+                    Cite("Контекст", context.Except(first).Except(second).Except(excluded).ToArray());
+                    if (status != "Д"){
+                        Cite(rule.First, first);
+                        if (rule.Second != null) Cite(rule.Second, second);
+                        Cite("Ответ об отсутствии обучения в ИРО", excluded);
+                    }
+                    if (status == "Ч" && rule.Second != null && code != "B3")
+                        details.Add("Нет подтверждения для пункта «" + (first.Length == 0 ? rule.First : rule.Second) + "».");
+                }
+                catch (InvalidDataException ex){
+                    Diagnostic?.Invoke($"{code}: {ex.Message}");
+                    continue;
+                }
+                string note = (code, status) switch {
+                    ("C2", "Ч") => "Для проверки дикции требуется аудио.",
+                    ("C4", "Ч") => "Для проверки интонации требуется аудио.",
+                    ("B3", "Ч") => "Актуальный повод не подтверждён.",
+                    (_, "Н") => "В указанной ситуации действие не подтверждено.",
+                    (_, "П") => "Ситуация или возможность выполнить действие отсутствовала.",
+                    (_, "Д") when code.StartsWith("A1.") => "Недостаточно данных. Карточка недоступна.",
+                    (_, "Д") => "Недостаточно данных для вывода.",
+                    _ => ""
+                };
+                string score = (code, status) switch {
+                    ("A1.1" or "A1.2" or "B3", "В") => "2",
+                    ("A1.3", "В") or ("B3", "Ч") => "1",
+                    _ => "—"
+                };
+                scores.TryAdd(code, score);
+                decisions[code] = status;
+                string reason = string.Join(" ", details.Append(note)).Trim().Replace("|", "\\|");
+                rows.TryAdd(code, $"{code} | {criteria[code]} | {Statuses[status]} | {reason}");
+            }
+            AnalysisStageChanged?.Invoke($"получено оценок {rows.Count}/29");
             return true;
         }
-        async Task<bool> RequestGroup(string instruction, string input, string[] codes){
-            if (!await RequestRows(instruction, input, codes, GroupAnswerTokens)) return false;
-            var remaining = codes.Except(rows.Keys).ToArray();
-            if (remaining.Length > 0){
-                Diagnostic?.Invoke("Повтор пропущенных критериев: " + string.Join(", ", remaining));
-                await RequestRows(instruction, input, remaining, GroupAnswerTokens);
+
+        async Task<bool> RequestGroup(string instruction, string input, string[] codes, bool summaryOnly = false){
+            for (int attempt = 0; attempt < 2; attempt++){
+                if (!await RequestRows(instruction, input, codes, GroupAnswerTokens, summaryOnly: summaryOnly)) return false;
+                codes = codes.Except(rows.Keys).ToArray();
+                if (codes.Length == 0) return true;
+                Diagnostic?.Invoke("Остались без оценки: " + string.Join(", ", codes));
             }
+            foreach (string code in codes){
+                Diagnostic?.Invoke($"Индивидуальная проверка {code}");
+                await RequestRows(instruction, input, [code], 512, summaryOnly: summaryOnly);
+            }
+            // The full input fit. Do not summarize an entire call for invalid rows.
+            foreach (string code in codes.Where(code => !rows.ContainsKey(code)))
+                Diagnostic?.Invoke($"{code}: исчерпаны попытки, требуется проверка.");
             return true;
         }
 
@@ -134,7 +186,7 @@ internal sealed partial class QwenServer {
                 for (int i = 0; i < segments.Length && matches.Count < 4; i++){
                     if (!Regex.IsMatch(segments[i].Text, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) continue;
                     matches.Add(segments[i].Id);
-                    for (int j = Math.Max(0, i - 2); j <= Math.Min(segments.Length - 1, i + 2); j++)
+                    for (int j = Math.Max(0, i - 3); j <= Math.Min(segments.Length - 1, i + 3); j++)
                         context.Add(j);
                 }
                 if (matches.Count == 0) continue;
@@ -147,7 +199,7 @@ internal sealed partial class QwenServer {
                 var selection = context.Select(i => segments[i]).ToArray();
                 string instruction = "Проверь действие менеджера по фрагментам. Карточка отсутствует. " +
                     "Учитывай роль говорящего и контекст. Для A4.3 простая презентация курса не подтверждает выяснение потребности. " +
-                    "Для A5.2 одного упоминания названия недостаточно. Для каждого В сошлись на подходящего кандидата.\n" +
+                    "Для A5.2 одного упоминания названия недостаточно. В first включи подходящего кандидата.\n" +
                     string.Join("\n", selectedRules);
                 await RequestRows(instruction, string.Join("\n", selection.Select(s => s.Input)), anchors.Keys.ToArray(),
                     384, selection.Select(s => s.Id).ToHashSet(), anchors);
@@ -161,11 +213,12 @@ internal sealed partial class QwenServer {
             if (missing.Length == 0) continue;
             AnalysisStageChanged?.Invoke($"{group.Title} · готово {rows.Count}/29");
             if (await RequestGroup(group.Instruction, call, missing)) continue;
+            missing = missing.Except(rows.Keys).ToArray();
             await FindDirectEvidence(group.Instruction, missing);
             missing = missing.Except(rows.Keys).ToArray();
             if (missing.Length == 0) continue;
             var hits = Retrieve(segments, group.Instruction, missing);
-            if (hits.Length > 0){
+            if (hits.Length > 0 && prefix != "A3"){
                 AnalysisStageChanged?.Invoke($"Поиск: {group.Title}, отобрано реплик: {hits.Length}");
                 await RequestRows(group.Instruction, string.Join("\n", hits.Select(s => s.Input)), missing,
                     GroupAnswerTokens, hits.Select(s => s.Id).ToHashSet());
@@ -177,15 +230,32 @@ internal sealed partial class QwenServer {
                 await CollectEvidenceAsync(segments, 0, segments.Length, evidence, token);
             }
             await RequestGroup(group.Instruction + "\nИсточник: наблюдения по всем частям звонка с исходными номерами.",
-                string.Join("\n", evidence), missing);
+                string.Join("\n", evidence), missing, summaryOnly: true);
+        }
+        void MarkUncertain(string code, string reason){
+            rows[code] = $"{code} | {criteria[code]} | Не удалось оценить | {reason}";
+            scores.Remove(code);
+            decisions[code] = "Д";
+            Diagnostic?.Invoke($"{code}: {reason}");
+        }
+        if (decisions.GetValueOrDefault("A2.2") is "В" or "Ч" &&
+            decisions.GetValueOrDefault("A2.1") is not ("В" or "Ч") &&
+            decisions.GetValueOrDefault("A2.3") is not ("В" or "Ч"))
+            MarkUncertain("A2.2", "Не удалось связать причины выбора и темы с конкретным поставщиком.");
+        bool foundObjection = decisions.Any(entry => entry.Key.StartsWith("A3.") && entry.Value is "В" or "Ч" or "Н");
+        if (foundObjection){
+            foreach (var code in criteria.Keys.Where(key => key.StartsWith("A3.") && decisions.GetValueOrDefault(key) == "П"))
+                MarkUncertain(code, "В других пунктах найдено возражение. Требуется проверить возможность реакции.");
         }
         bool complete = rows.Count == criteria.Count;
         var report = new StringBuilder();
         if (!complete) report.AppendLine($"Промежуточный отчёт: получено {rows.Count} из {criteria.Count} оценок.").AppendLine();
-        report.AppendLine("Код | Критерий | Статус | Балл | Основание / действие").AppendLine("--- | --- | --- | --- | ---");
+        report.AppendLine("Код | Критерий | Статус | Основание / действие").AppendLine("--- | --- | --- | ---");
         foreach (string code in criteria.Keys)
-            report.AppendLine(rows.GetValueOrDefault(code, $"{code} | {criteria[code]} | Оценка не получена | — | —"));
-        if (!complete && evidence != null) report.AppendLine(string.Join("\n", evidence));
+            report.AppendLine(rows.GetValueOrDefault(code, $"{code} | {criteria[code]} | Требуется проверка | Нет валидного ответа после повторных попыток."));
+        report.AppendLine().AppendLine("### Баллы по отдельным критериям").AppendLine();
+        foreach (string code in new[] { "A1.1", "A1.2", "A1.3", "B3" })
+            report.AppendLine($"- {code} {criteria[code]} — {scores.GetValueOrDefault(code, "без оценки").Replace("—", "без оценки")}");
         if (!complete) path = Path.ChangeExtension(path, "partial.md");
         string result = report.ToString();
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
