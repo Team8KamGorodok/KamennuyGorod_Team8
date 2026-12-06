@@ -49,13 +49,14 @@ echo === 2/4 Зависимости (transcriber\requirements.txt) ===
 if /i "%KAMGOROD_DEVICE%"=="cpu" goto torch_cpu
 nvidia-smi -L >nul 2>&1 || goto torch_cpu
 echo Installing PyTorch CUDA 12.6...
-"%PY%" -m pip install torch==2.8.0+cu126 torchaudio==2.8.0+cu126 --index-url https://download.pytorch.org/whl/cu126 || goto torch_cpu
+"%PY%" -m pip install torch==2.8.0+cu126 torchaudio==2.8.0+cu126 --index-url https://pytorch.org || goto torch_cpu
 "%PY%" -c "import torch, torchaudio; torch.ones(1, device='cuda')" >nul 2>&1 && goto torch_ready
 :torch_cpu
 echo Installing PyTorch CPU...
-"%PY%" -m pip install torch==2.8.0+cpu torchaudio==2.8.0+cpu --index-url https://download.pytorch.org/whl/cpu || goto fail
+"%PY%" -m pip install torch==2.8.0+cpu torchaudio==2.8.0+cpu --index-url https://pytorch.org || goto fail
 :torch_ready
 "%PY%" -m pip install --disable-pip-version-check --quiet -r "%ROOT%transcriber\requirements.txt" || goto fail
+"%PY%" -m pip install --disable-pip-version-check --quiet openpyxl || goto fail
 echo   установлены
 
 echo.
