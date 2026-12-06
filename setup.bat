@@ -10,8 +10,24 @@ set "PYCHECK=import sys, struct; sys.exit(0 if (3, 10) <= sys.version_info[:2] <
 
 
 dotnet restore "%ROOT%KamGorodPrototype\KamGorodPrototype\KamGorodPrototype.csproj" || goto fail
-if not exist "%ROOT%analysis\checklist.txt" goto fail
-"%ROOT%analysis\runtime\llama-server.exe" --version || goto fail
+if not exist "%ROOT%analysis\checklist.txt" if exist "%ROOT%.git" (
+    echo Восстановление analysis\checklist.txt из индекса Git...
+    git -C "%ROOT%." checkout-index -- analysis/checklist.txt
+)
+for %%F in ("analysis\checklist.txt" "analysis\runtime\llama-server.exe") do (
+    if not exist "%ROOT%%%~F" (
+        echo [ОШИБКА] Отсутствует файл "%ROOT%%%~F"
+        echo Проверьте полноту копии проекта и доступность файлов OneDrive.
+        goto fail
+    )
+)
+echo Проверка запуска "%ROOT%analysis\runtime\llama-server.exe"
+"%ROOT%analysis\runtime\llama-server.exe" --version
+if not "%errorlevel%"=="0" (
+    echo [ОШИБКА] llama-server.exe завершился с кодом %errorlevel%.
+    echo Проверьте DLL в analysis\runtime и наличие Microsoft Visual C++ Redistributable x64.
+    goto fail
+)
 
 echo.
 echo === 1/4 Окружение Python (transcriber\.venv-gigaam) ===
