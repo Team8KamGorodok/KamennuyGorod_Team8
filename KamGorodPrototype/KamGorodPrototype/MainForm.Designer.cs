@@ -27,14 +27,6 @@
             btnRemove = new ToolStripButton();
             toolStripSeparator1 = new ToolStripSeparator();
             btnRun = new ToolStripButton();
-            modelSeparator = new ToolStripSeparator();
-            lblModel = new ToolStripLabel();
-            _comboModel = new ToolStripComboBox();
-            analysisSeparator = new ToolStripSeparator();
-            _qwenProgress = new ToolStripProgressBar();
-            _qwenStatus = new ToolStripLabel();
-            _btnAnalyze = new ToolStripButton();
-            btnAnalysisLog = new ToolStripButton();
             splitContainerMain = new SplitContainer();
             listViewFiles = new ListView();
             colFile = new ColumnHeader();
@@ -56,29 +48,7 @@
             // 
             toolStripMain.GripStyle = ToolStripGripStyle.Hidden;
             toolStripMain.ImageScalingSize = new Size(20, 20);
-            toolStripMain.Items.AddRange(new ToolStripItem[] { btnAddFile, btnRemove, toolStripSeparator1, btnRun, modelSeparator, lblModel, _comboModel, analysisSeparator, _qwenProgress, _qwenStatus, _btnAnalyze, btnAnalysisLog });
-            modelSeparator.Name = "modelSeparator";
-            lblModel.Name = "lblModel";
-            _comboModel.Name = "_comboModel";
-            analysisSeparator.Name = "analysisSeparator";
-            _qwenProgress.Name = "_qwenProgress";
-            _qwenStatus.Name = "_qwenStatus";
-            _btnAnalyze.Name = "_btnAnalyze";
-            btnAnalysisLog.Name = "btnAnalysisLog";
-            lblModel.Text = "Модель:";
-            _comboModel.DropDownStyle = ComboBoxStyle.DropDownList;
-            _comboModel.Size = new Size(110, 25);
-            _qwenProgress.Style = ProgressBarStyle.Marquee;
-            _qwenProgress.MarqueeAnimationSpeed = 35;
-            _qwenProgress.Size = new Size(75, 20);
-            _qwenProgress.Visible = false;
-            _qwenStatus.Text = "Qwen: ожидание";
-            _btnAnalyze.Text = "Оценить выбранные";
-            _btnAnalyze.ToolTipText = "Оценить выбранные готовые звонки (Ctrl или Shift для выбора нескольких)";
-            _btnAnalyze.Enabled = false;
-            _btnAnalyze.Click += BtnAnalyze_Click;
-            btnAnalysisLog.Text = "Журнал Qwen";
-            btnAnalysisLog.Click += BtnAnalysisLog_Click;
+            toolStripMain.Items.AddRange(new ToolStripItem[] { btnAddFile, btnRemove, toolStripSeparator1, btnRun });
             toolStripMain.Location = new Point(0, 0);
             toolStripMain.Name = "toolStripMain";
             toolStripMain.Padding = new Padding(6, 2, 6, 2);
@@ -237,14 +207,6 @@
 
         #endregion
 
-        private ToolStripSeparator modelSeparator;
-        private ToolStripLabel lblModel;
-        private ToolStripComboBox _comboModel;
-        private ToolStripSeparator analysisSeparator;
-        private ToolStripProgressBar _qwenProgress;
-        private ToolStripLabel _qwenStatus;
-        private ToolStripButton _btnAnalyze;
-        private ToolStripButton btnAnalysisLog;
         private ToolStrip toolStripMain;
         private ToolStripButton btnAddFile;
         private ToolStripButton btnRemove;

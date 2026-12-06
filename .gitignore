@@ -13,26 +13,11 @@ venv/
 __pycache__/
 *.pyc
 
-# Пути с / в начале — только в корне репозитория. Без него Windows (регистр не важен)
-# считал бы models/ совпадающим с папкой кода KamGorodPrototype\Models.
-# Модели и кеши загружает setup.bat
-/models/
-/analysis/models/
-/transcriber/.venv-gigaam/
-
-# Обязательные файлы установки, включая ПК с глобальными исключениями Git
-!/analysis/
-!/analysis/checklist.txt
-!/analysis/runtime/
-!/analysis/runtime/**
-!/transcriber/
-!/transcriber/*.py
-!/transcriber/requirements.txt
-!/setup.bat
-!/build.bat
+# ---------- Модели Whisper (скачиваются по transcriber/README.md) ----------
+models/
 
 # ---------- Данные заказчика под NDA: записи и транскрипты ----------
-/output/
+output/
 *.mp3
 *.wav
 *.m4a
@@ -47,5 +32,5 @@ __pycache__/
 *.mkv
 
 # ---------- Сборка пакета (build.bat) ----------
-/dist/
-/build/
+dist/
+build/
