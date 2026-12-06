@@ -8,10 +8,10 @@ using System.Text.Json;
 namespace KamGorodPrototype.Services;
 
 internal sealed partial class QwenServer : IDisposable{
-    private const string ModelFileName = "qwen2.5-3b-instruct-q4_k_m.gguf";
+    private const string ModelFileName = "qwen2.5-14b-instruct-q4_k_m-00001-of-00003.gguf";
     private const string ModelAlias = "kamgorod-qwen";
-    private const int ContextSize = 4096;
-    private const int GroupAnswerTokens = 768;
+    private const int ContextSize = 16384;
+    private const int GroupAnswerTokens = 1536;
     private const int EvidenceAnswerTokens = 2048;
     private const int TokenMargin = 128;
 
@@ -74,19 +74,12 @@ internal sealed partial class QwenServer : IDisposable{
             RedirectStandardError = true
         };
 
-        string[] arguments = {
+        string[] arguments ={
             "-m", model,
             "--alias", ModelAlias,
             "--host", "127.0.0.1",
             "--port", _http.BaseAddress!.Port.ToString(),
             "-c", ContextSize.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            "-t", physicalCores.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            "-tb", physicalCores.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            "-b", "256",
-            "-ub", "128",
-            "-ctk", "q8_0",
-            "-ctv", "q8_0",
-            "--cache-reuse", "256",
             "-np", "1",
             "--fit", "on",
             "--reasoning", "off",
