@@ -46,7 +46,7 @@ for %%M in (%MODELS%) do (
 )
 
 echo.
-echo === 4/4 Qwen2.5-14B-Instruct Q4_K_M ===
+echo === 4/4 Qwen2.5-3B-Instruct Q4_K_M ===
 "%PY%" "%ROOT%transcriber\prepare_qwen.py" || goto fail
 
 echo Готово. Можно открывать KamGorodPrototype\KamGorodPrototype.slnx и запускать,

@@ -8,6 +8,8 @@ obj/
 # ---------- Python ----------
 .venv/
 venv/
+.venv-gigaam/
+/transcriber/.venv-gigaam
 __pycache__/
 *.pyc
 
