@@ -1,7 +1,11 @@
 using KamGorodPrototype.Models;
 using KamGorodPrototype.Services;
+using System.Diagnostics;
+using System.Text;
 
-namespace KamGorodPrototype{
+
+namespace KamGorodPrototype
+{
     public partial class MainForm : Form{
         private static readonly string[] SupportedExtensions ={
             ".mp3", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".flac",
@@ -147,7 +151,52 @@ namespace KamGorodPrototype{
             }
         }
 
-        private async void BtnAnalyze_Click(object? sender, EventArgs e){
+        private static async Task<string?> ExportToExcelAsync(string reportText, string outputXlsxPath, CancellationToken token)
+        {
+            string? root = PythonTranscriber.FindRepoRoot();
+            if (root is null || string.IsNullOrWhiteSpace(reportText))
+                return null;
+
+            string pythonExe = Path.Combine(root, "transcriber", ".venv-gigaam", "Scripts", "python.exe");
+            string scriptPath = Path.Combine(root, "transcriber", "export_excel.py");
+
+            if (!File.Exists(pythonExe) || !File.Exists(scriptPath))
+                return null;
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = pythonExe,
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+                StandardInputEncoding = Encoding.UTF8,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
+            };
+            psi.ArgumentList.Add(scriptPath);
+            psi.ArgumentList.Add(outputXlsxPath);
+
+            using var proc = Process.Start(psi);
+            if (proc is null)
+                return null;
+
+            await proc.StandardInput.WriteAsync(reportText.AsMemory(), token);
+            proc.StandardInput.Close();
+
+            string stdout = await proc.StandardOutput.ReadToEndAsync(token);
+            string stderr = await proc.StandardError.ReadToEndAsync(token);
+            await proc.WaitForExitAsync(token);
+
+            if (proc.ExitCode != 0)
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr) ? "Ошибка конвертации в Excel" : stderr.Trim());
+
+            return stdout.Trim();
+        }
+
+        private async void BtnAnalyze_Click(object? sender, EventArgs e)
+        {
             var server = _qwenServer;
             if (!_qwenReady || _analysisRunning || IsRunning || server is null) return;
             var batch = SelectedForAnalysis().ToArray();
@@ -157,18 +206,21 @@ namespace KamGorodPrototype{
             var token = _qwenLifetime.Token;
             _analysisRunning = true;
             string stage = "подготовка запроса";
-            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            var elapsed = Stopwatch.StartNew();
             using var timer = new System.Windows.Forms.Timer { Interval = 1000 };
 
-            void RefreshStatus(){
-                if (!token.IsCancellationRequested){
+            void RefreshStatus()
+            {
+                if (!token.IsCancellationRequested)
+                {
                     _qwenStatus.Text = $"Qwen: {current}/{batch.Length} · {stage} · {elapsed.Elapsed:hh\\:mm\\:ss}";
                     if (_logWindow != null)
                         _logWindow.Text = $"Журнал Qwen — после последнего события {(int)(DateTime.UtcNow - _lastLogUtc).TotalSeconds} с";
                 }
             }
 
-            void OnStageChanged(string value){
+            void OnStageChanged(string value)
+            {
                 stage = value;
                 LogAnalysis(value);
                 RefreshStatus();
@@ -180,43 +232,85 @@ namespace KamGorodPrototype{
             RefreshStatus();
             timer.Start();
             UpdateButtons();
-            try{
-                foreach (var item in batch){
+            try
+            {
+                foreach (var item in batch)
+                {
                     current++;
                     OnStageChanged($"анализ {item.FileName}");
-                    try{
+                    try
+                    {
                         var (path, report) = await server.AnalyzeCallAsync(item.JsonPath!, token);
                         token.ThrowIfCancellationRequested();
-                        results.Add((item.FileName, path, report));
-                        LogAnalysis($"Отчёт: {path}");
+
+                        // Determine where to save the .xlsx file (even if 'path' is empty)
+                        string baseFile = !string.IsNullOrWhiteSpace(path) ? path : item.JsonPath!;
+                        string targetXlsx = Path.ChangeExtension(baseFile, ".xlsx");
+                        if (string.Equals(baseFile, item.JsonPath, StringComparison.OrdinalIgnoreCase))
+                            targetXlsx = Path.Combine(
+                                Path.GetDirectoryName(baseFile)!,
+                                Path.GetFileNameWithoutExtension(baseFile) + "_analysis.xlsx");
+
+                        string finalPath = path;
+                        try
+                        {
+                            OnStageChanged($"экспорт в Excel {item.FileName}");
+                            var excelPath = await ExportToExcelAsync(report, targetXlsx, token);
+                            if (!string.IsNullOrEmpty(excelPath))
+                            {
+                                finalPath = excelPath;
+                                LogAnalysis($"Отчёт (Excel): {excelPath}");
+                            }
+                        }
+                        catch (Exception ex) when (!token.IsCancellationRequested)
+                        {
+                            LogAnalysis($"Ошибка экспорта Excel для {item.FileName}: {ex.Message}");
+                        }
+
+                        results.Add((item.FileName, finalPath, report));
                     }
-                    catch (Exception ex) when (!token.IsCancellationRequested){
+                    catch (Exception ex) when (!token.IsCancellationRequested)
+                    {
                         LogAnalysis($"Ошибка оценки {item.FileName}: {ex.Message}");
                         results.Add((item.FileName, "", $"Ошибка оценки: {ex.Message}"));
                     }
                 }
             }
-            catch (Exception) when (token.IsCancellationRequested){
+            catch (Exception) when (token.IsCancellationRequested)
+            {
                 return;
             }
-            finally{
+            finally
+            {
                 server.AnalysisStageChanged -= OnStageChanged;
                 timer.Stop();
                 _analysisRunning = false;
 
-                if (!token.IsCancellationRequested){
+                if (!token.IsCancellationRequested)
+                {
                     _qwenProgress.Visible = false;
                     _qwenStatus.Text = "Qwen: готова";
                     UpdateButtons();
                 }
             }
-            var viewer = new Form { Text = "Результаты оценки звонков", Width = 1000, Height = 700,
-                StartPosition = FormStartPosition.CenterParent };
+            var viewer = new Form
+            {
+                Text = "Результаты оценки звонков",
+                Width = 1000,
+                Height = 700,
+                StartPosition = FormStartPosition.CenterParent
+            };
             var tabs = new TabControl { Dock = DockStyle.Fill };
-            foreach (var result in results){
+            foreach (var result in results)
+            {
                 var tab = new TabPage(result.Name);
-                tab.Controls.Add(new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true,
-                    DetectUrls = false, Text = result.Text });
+                tab.Controls.Add(new RichTextBox
+                {
+                    Dock = DockStyle.Fill,
+                    ReadOnly = true,
+                    DetectUrls = false,
+                    Text = result.Text
+                });
                 if (result.Path.Length > 0)
                     tab.Controls.Add(new TextBox { Dock = DockStyle.Bottom, ReadOnly = true, Text = result.Path });
                 tabs.TabPages.Add(tab);
@@ -224,6 +318,8 @@ namespace KamGorodPrototype{
             viewer.Controls.Add(tabs);
             viewer.Show(this);
         }
+
+
         private void BtnAddFile_Click(object? sender, EventArgs e){
             var mask = string.Join(";", SupportedExtensions.Select(x => "*" + x));
             using var dialog = new OpenFileDialog{
