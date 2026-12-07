@@ -146,8 +146,11 @@ internal sealed partial class QwenServer {
                     _ => ""
                 };
                 string score = (code, status) switch {
-                    ("A1.1" or "A1.2" or "B3", "В") => "2",
-                    ("A1.3", "В") or ("B3", "Ч") => "1",
+                    ("A1.3" or "A3.4", "В") => "1",
+                    (_, "В") => "2",
+                    (_, "Н") => "0",
+                    ("A1.3" or "A3.4", "Ч") => "—",
+                    (_, "Ч") => "1",
                     _ => "—"
                 };
                 scores.TryAdd(code, score);

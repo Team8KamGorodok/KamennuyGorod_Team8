@@ -47,3 +47,4 @@ __pycache__/
 # ---------- Сборка пакета (build.bat) ----------
 /dist/
 /build/
+!/transcriber/kam.xlsx

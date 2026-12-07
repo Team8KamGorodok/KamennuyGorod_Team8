@@ -151,7 +151,7 @@ namespace KamGorodPrototype
             }
         }
 
-        private static async Task<string?> ExportToExcelAsync(string reportText, string outputXlsxPath, CancellationToken token)
+        private static async Task<string?> ExportToExcelAsync(string reportText, string outputXlsxPath, string audioName, CancellationToken token)
         {
             string? root = PythonTranscriber.FindRepoRoot();
             if (root is null || string.IsNullOrWhiteSpace(reportText))
@@ -160,8 +160,11 @@ namespace KamGorodPrototype
             string pythonExe = Path.Combine(root, "transcriber", ".venv-gigaam", "Scripts", "python.exe");
             string scriptPath = Path.Combine(root, "transcriber", "export_excel.py");
 
-            if (!File.Exists(pythonExe) || !File.Exists(scriptPath))
-                return null;
+            string packaged = Path.Combine(root, "transcriber", "export_excel.exe");
+            bool bundled = !File.Exists(scriptPath) && File.Exists(packaged);
+            if (bundled) pythonExe = packaged;
+            if (!File.Exists(pythonExe) || (!bundled && !File.Exists(scriptPath)))
+                throw new FileNotFoundException("Не установлен модуль экспорта Excel.");
 
             var psi = new ProcessStartInfo
             {
@@ -175,8 +178,9 @@ namespace KamGorodPrototype
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8
             };
-            psi.ArgumentList.Add(scriptPath);
+            if (!bundled) psi.ArgumentList.Add(scriptPath);
             psi.ArgumentList.Add(outputXlsxPath);
+            psi.ArgumentList.Add(audioName);
 
             using var proc = Process.Start(psi);
             if (proc is null)
@@ -255,7 +259,7 @@ namespace KamGorodPrototype
                         try
                         {
                             OnStageChanged($"экспорт в Excel {item.FileName}");
-                            var excelPath = await ExportToExcelAsync(report, targetXlsx, token);
+                            var excelPath = await ExportToExcelAsync(report, targetXlsx, item.FileName, token);
                             if (!string.IsNullOrEmpty(excelPath))
                             {
                                 finalPath = excelPath;

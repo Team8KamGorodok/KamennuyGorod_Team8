@@ -1,102 +1,104 @@
-import sys
+from copy import copy
 import os
+import re
+import sys
+import tempfile
+from pathlib import Path
+
 import openpyxl
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
-from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from openpyxl.comments import Comment
+from openpyxl.utils import get_column_letter
 
-# Force UTF-8 across stdin, stdout, and stderr on Windows
-sys.stdin.reconfigure(encoding='utf-8', errors='replace')
-sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-sys.stderr.reconfigure(encoding='utf-8', errors='replace')
-
-
-def clean_excel_text(value: str) -> str:
-    return ILLEGAL_CHARACTERS_RE.sub("", value)
-
-
-def parse_markdown_table(text: str) -> list[list[str]]:
-    rows = []
-    for line in text.strip().splitlines():
-        line = line.strip()
-        if not line or '|' not in line:
-            continue
-
-        stripped = line.replace('|', '').replace('-', '').replace(':', '').strip()
-        if not stripped:
-            continue
-
-        if line.startswith('|'):
-            line = line[1:]
-        if line.endswith('|'):
-            line = line[:-1]
-
-        cells = [clean_excel_text(cell.strip()) for cell in line.split('|')]
-        rows.append(cells)
-    return rows
+TEMPLATE = Path(__file__).with_name("kam.xlsx")
+GROUPS = {7: 10, 11: 15, 16: 20, 21: 26, 27: 30, 31: 34, 35: 38, 39: 43}
+ROWS = {}
+for group, (start, end) in zip(("A1.", "A2.", "A3.", "A4.", "A5.", "A6.", "B", "C"), GROUPS.items()):
+    for offset in range(1, end - start + 1):
+        ROWS[group + str(offset)] = start + offset
 
 
-def export_to_excel(markdown_text: str, xlsx_path: str) -> str:
-    rows = parse_markdown_table(markdown_text)
-    if not rows:
-        raise ValueError("В отчёте не найдена таблица Markdown.")
+def save(book, path):
+    with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".xlsx", delete=False) as tmp:
+        name = Path(tmp.name)
+    try:
+        book.save(name)
+        os.replace(name, path)
+    finally:
+        name.unlink(missing_ok=True)
 
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = "Анализ звонка"
 
-    header_font = Font(bold=True, color="FFFFFF")
-    header_fill = PatternFill(start_color="2F5597", end_color="2F5597", fill_type="solid")
-    thin_side = Side(border_style="thin", color="D9D9D9")
-    cell_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+def export(text, path, audio):
+    rows = {}
+    for line in ILLEGAL_CHARACTERS_RE.sub("", text).splitlines():
+        fields = [v.strip() for v in line.strip().strip("|").split("|", 3)]
+        if len(fields) == 4 and fields[0] in ROWS:
+            rows[fields[0]] = fields[2], fields[3].replace(r"\|", "|")
+    if rows.keys() != ROWS.keys():
+        raise ValueError("Нужны все 29 строк чек-листа, включая пропуски.")
+    scores = dict(re.findall(r"(?m)^- (\S+) .* — ([012])\s*$", text))
+    key = path.name.split(".analysis-")[0]
+    partial = path.name.endswith(".partial.xlsx")
+    template = openpyxl.load_workbook(TEMPLATE)
+    source = template.active
 
-    status_fills = {
-        "выполнено": PatternFill(start_color="E2EFDA", end_color="E2EFDA", fill_type="solid"),
-        "не выполнено": PatternFill(start_color="FCE4D6", end_color="FCE4D6", fill_type="solid"),
-        "не удалось оценить": PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid"),
-        "неприменимо": PatternFill(start_color="F2F2F2", end_color="F2F2F2", fill_type="solid"),
-    }
+    def write(book, col):
+        sheet = book["Чек-лист КАМ"]
+        letter = get_column_letter(col)
+        sheet.column_dimensions[letter].width = source.column_dimensions["B"].width
+        for i in range(1, 46):
+            cell = sheet.cell(i, col)
+            cell._style = copy(source.cell(i, 2)._style)
+            if i not in (2, 3, 5):
+                cell.value = None
+                cell.comment = None
+        manager = re.search(r"моп[ _-]*(\d+)", audio, re.I)
+        if manager and not sheet.cell(2, col).value:
+            sheet.cell(2, col).value = "МОП-" + manager[1]
+        title = sheet.cell(4, col)
+        title.value = audio
+        title.data_type = "s"
+        title.comment = Comment(key, "ID")
+        sheet.cell(1, col).value = "Промежуточный" if partial else "Итоговый"
+        for code, i in ROWS.items():
+            status, reason = rows[code]
+            cell = sheet.cell(i, col)
+            cell.value = int(scores[code]) if code in scores else status
+            cell.comment = Comment(f"{code} · {status}\n{reason}"[:32000], "Анализ")
+            cell.comment.width, cell.comment.height = 420, 160
+        for start, end in GROUPS.items():
+            span = f"{letter}{start+1}:{letter}{end}"
+            fn = "SUM" if start < 35 else "AVERAGE"
+            sheet.cell(start, col).value = f'=IF(COUNT({span}),{fn}({span}),"")'
+        cells = ",".join(f"{letter}{i}" for i in GROUPS)
+        maximum = "+".join(f"COUNT({letter}{i})*{1 if i in (10,20) else 2}"
+                           for i in [n for n in ROWS.values() if n < 35] + [35,39])
+        if not partial:
+            sheet.cell(44, col).value = f'=IF(COUNT({cells}),SUM({cells}),"")'
+            sheet.cell(45, col).value = f'=IFERROR({letter}44/({maximum}),"")'
+            sheet.cell(45, col).number_format = "0.0%"
 
-    for row_idx, row_data in enumerate(rows, start=1):
-        for col_idx, value in enumerate(row_data, start=1):
-            cell = ws.cell(row=row_idx, column=col_idx, value=value)
-            cell.border = cell_border
-            cell.alignment = Alignment(wrap_text=True, vertical="top")
-
-            if row_idx == 1:
-                cell.font = header_font
-                cell.fill = header_fill
-                cell.alignment = Alignment(wrap_text=True, vertical="center", horizontal="center")
-            elif col_idx == 3:  # Колонка "Статус"
-                status_key = value.lower().strip()
-                if status_key in status_fills:
-                    cell.fill = status_fills[status_key]
-
-    col_widths = {
-        'A': 10,  # Код
-        'B': 45,  # Критерий
-        'C': 22,  # Статус
-        'D': 85,  # Основание / действие
-    }
-    for col_letter, width in col_widths.items():
-        ws.column_dimensions[col_letter].width = width
-
-    ws.freeze_panes = "A2"
-
-    os.makedirs(os.path.dirname(os.path.abspath(xlsx_path)), exist_ok=True)
-    wb.save(xlsx_path)
-    return xlsx_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    individual = openpyxl.load_workbook(TEMPLATE)
+    write(individual, 2)
+    save(individual, path)
+    summary = path.with_name("Сводка.xlsx")
+    book = openpyxl.load_workbook(summary) if summary.exists() else template
+    sheet = book["Чек-лист КАМ"]
+    col = next((c.column for c in sheet[4][1:] if c.comment and c.comment.text == key),
+               sheet.max_column + 1 if sheet["B4"].value else 2)
+    if partial and sheet.cell(1, col).value == "Итоговый":
+        return
+    write(book, col)
+    try:
+        save(book, summary)
+    except PermissionError as exc:
+        raise PermissionError(f"Отдельный отчёт сохранён. Закройте {summary} и повторите экспорт.") from exc
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("Usage: python export_excel.py <output_xlsx_path>", file=sys.stderr)
-        sys.exit(1)
-
-    try:
-        raw_text = sys.stdin.read()
-        out_path = export_to_excel(raw_text, sys.argv[1])
-        print(out_path)
-    except Exception as exc:
-        print(f"Excel export error: {exc}", file=sys.stderr)
-        sys.exit(1)
-
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
+    target = Path(sys.argv[1])
+    export(sys.stdin.read().lstrip("\ufeff"), target, sys.argv[2])
+    print(target)
