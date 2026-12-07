@@ -37,6 +37,9 @@ echo === 3/6 Сборка transcribe.exe (Python внутри) ===
     --distpath "%PKG%\transcriber" --workpath "%WORK%\pyinstaller" --specpath "%WORK%" ^
     --collect-all sherpa_onnx --collect-all sherpa_onnx_core --collect-all gigaam --collect-all hydra --collect-all torchaudio --collect-all onnxruntime ^
     "%ROOT%transcriber\transcribe.py" || goto fail
+"%PY%" -m PyInstaller --noconfirm --clean --onefile --console --name export_excel ^
+    --distpath "%PKG%\transcriber" --workpath "%WORK%\pyinstaller" --specpath "%WORK%" ^
+    --add-data "%ROOT%transcriber\kam.xlsx;." "%ROOT%transcriber\export_excel.py" || goto fail
 
 echo.
 echo === 4/6 Подсказка, ключевые слова и модели ===
