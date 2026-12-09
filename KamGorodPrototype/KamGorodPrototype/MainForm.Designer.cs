@@ -65,7 +65,7 @@
             _qwenStatus.Name = "_qwenStatus";
             _btnAnalyze.Name = "_btnAnalyze";
             btnAnalysisLog.Name = "btnAnalysisLog";
-            lblModel.Text = "Модель:";
+            lblModel.Text = "Модель анализа:";
             _comboModel.DropDownStyle = ComboBoxStyle.DropDownList;
             _comboModel.Size = new Size(110, 25);
             _qwenProgress.Style = ProgressBarStyle.Marquee;

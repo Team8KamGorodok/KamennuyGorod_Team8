@@ -15,6 +15,7 @@ namespace KamGorodPrototype
         private readonly List<AudioFileItem> _files = new();
         private readonly Dictionary<AudioFileItem, ListViewItem> _rows = new();
         private readonly PythonTranscriber? _transcriber;
+        private bool _loadingQwen;
         private QwenServer? _qwenServer;
         private readonly CancellationTokenSource _qwenLifetime = new();
         private bool _qwenReady;
@@ -28,7 +29,7 @@ namespace KamGorodPrototype
 
         private bool IsRunning => _cts != null;
 
-        private string SelectedModel => _comboModel.SelectedItem as string ?? PythonTranscriber.DefaultModel;
+        private string SelectedModel => PythonTranscriber.DefaultModel;
 
         public MainForm(){
             InitializeComponent();
@@ -100,16 +101,9 @@ namespace KamGorodPrototype
             "и запустите программу из распакованной папки.";
 
         private void InitModelSelector(){
-            var models = _transcriber?.FindModels() ?? Array.Empty<string>();
-            foreach (var model in models)
-                _comboModel.Items.Add(model);
-
-            if (_comboModel.Items.Count > 0){
-                var index = _comboModel.Items.IndexOf(PythonTranscriber.DefaultModel);
-                _comboModel.SelectedIndex = index >= 0 ? index : 0;
-            }
-
-            _comboModel.SelectedIndexChanged += (_, _) => UpdateButtons();
+            _comboModel.Items.AddRange(new object[] { "Qwen2.5-3B", "Qwen2.5-14B" });
+            _comboModel.SelectedIndex = 0;
+            _comboModel.SelectedIndexChanged += StartQwenOnShown;
         }
 
 
@@ -128,9 +122,13 @@ namespace KamGorodPrototype
             }
             _qwenStatus.Text = "Qwen: загрузка модели...";
             var token = _qwenLifetime.Token;
-            _qwenServer = new QwenServer(root);
+            _loadingQwen = true;
+            _qwenReady = false;
+            UpdateButtons();
+            _qwenServer?.Dispose();
+            _qwenServer = new QwenServer(root, _comboModel.SelectedIndex == 1);
             _qwenServer.Diagnostic += LogAnalysis;
-            LogAnalysis("Запуск локального сервера Qwen.");
+            LogAnalysis($"Загрузка {_comboModel.SelectedItem}");
 
             try {
                 await _qwenServer.StartAsync(token);
@@ -148,6 +146,10 @@ namespace KamGorodPrototype
                 _qwenStatus.Text = "Qwen: ошибка запуска";
                 LogAnalysis(ex.Message);
                 MessageBox.Show(this, ex.Message, "Запуск Qwen", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally {
+                _loadingQwen = false;
+                if (!IsDisposed && !token.IsCancellationRequested) UpdateButtons();
             }
         }
 
@@ -665,7 +667,7 @@ namespace KamGorodPrototype
             btnAddFile.Enabled = !running;
             btnRemove.Enabled = !running && !_analysisRunning && listViewFiles.SelectedItems.Count > 0;
             btnRun.Enabled = !running && _comboModel.Items.Count > 0 && _files.Any(f => f.CanRunWith(SelectedModel));
-            _comboModel.Enabled = !running && _comboModel.Items.Count > 0;
+            _comboModel.Enabled = !_loadingQwen && !_analysisRunning && !running && _comboModel.Items.Count > 0;
             listViewFiles.AllowDrop = !running;
             _btnAnalyze.Enabled = _qwenReady && !_analysisRunning && !running && SelectedForAnalysis().Any();
             if (_analysisRunning)

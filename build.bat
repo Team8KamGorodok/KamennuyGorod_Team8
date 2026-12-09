@@ -46,6 +46,7 @@ echo === 4/6 Подсказка, ключевые слова и модели ===
 if not exist "%ROOT%analysis\runtime\llama-server.exe" goto fail
 mkdir "%PKG%\analysis\models" || goto fail
 copy /y "%ROOT%analysis\checklist.txt" "%PKG%\analysis\" >nul || goto fail
+copy /y "%ROOT%analysis\models\qwen2.5-3b-instruct-q4_k_m.gguf" "%PKG%\analysis\models\" >nul || goto fail
 for %%I in (00001 00002 00003) do (
     copy /y "%ROOT%analysis\models\qwen2.5-14b-instruct-q4_k_m-%%I-of-00003.gguf" "%PKG%\analysis\models\" >nul || goto fail
 )

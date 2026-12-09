@@ -65,7 +65,12 @@ internal sealed partial class QwenServer {
         if (criteria.Count != 29) throw new InvalidDataException("Ожидалось 29 кодов в чек-листе.");
         string call = string.Join("\n", segments.Select(s => s.Input));
         var model = new FileInfo(Path.Combine(_projectRoot, "analysis", "models", ModelFileName));
-        string signature = $"{typeof(QwenServer).Module.ModuleVersionId}|{model.Length}|{model.LastWriteTimeUtc.Ticks}|{checklist}|{call}|{string.Join(",", segments.Select(s => s.Time))}";
+        // Increment when prompts, validation or report semantics change.
+        const string analysisVersion = "2";
+        var shards = model.Directory!.GetFiles(ModelFileName.Replace("00001-of-", "?????-of-"))
+            .OrderBy(file => file.Name, StringComparer.Ordinal)
+            .Select(file => $"{file.Name}:{file.Length}:{file.LastWriteTimeUtc.Ticks}");
+        string signature = $"{analysisVersion}|{string.Join(",", shards)}|{checklist}|{call}|{string.Join(",", segments.Select(s => s.Time))}";
         string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(signature)))[..24];
         string path = Path.ChangeExtension(transcriptPath, $"analysis-{key}.md");
         if (File.Exists(path)){
@@ -257,7 +262,7 @@ internal sealed partial class QwenServer {
         foreach (string code in criteria.Keys)
             report.AppendLine(rows.GetValueOrDefault(code, $"{code} | {criteria[code]} | Требуется проверка | Нет валидного ответа после повторных попыток."));
         report.AppendLine().AppendLine("### Баллы по отдельным критериям").AppendLine();
-        foreach (string code in new[] { "A1.1", "A1.2", "A1.3", "B3" })
+        foreach (string code in criteria.Keys)
             report.AppendLine($"- {code} {criteria[code]} — {scores.GetValueOrDefault(code, "без оценки").Replace("—", "без оценки")}");
         if (!complete) path = Path.ChangeExtension(path, "partial.md");
         string result = report.ToString();
