@@ -11,21 +11,27 @@ public partial class ReviewForm : UserControl
     public ReviewForm()
     {
         InitializeComponent();
+        WorkspaceTheme.StylePicker(calls);
+        _grid.DefaultCellStyle.BackColor = WorkspaceTheme.Surface;
+        _grid.DefaultCellStyle.ForeColor = WorkspaceTheme.Text;
+        _grid.EditingControlShowing += (_, e) => {
+            if (e.Control is ComboBox editor) WorkspaceTheme.StylePicker(editor);
+        };
         _grid.EnableHeadersVisualStyles = false;
         _grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(48, 56, 75);
         _grid.ColumnHeadersDefaultCellStyle.ForeColor = Color.White;
         _grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Color.FromArgb(48, 56, 75);
         _grid.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.True;
         _grid.ColumnHeadersHeight = 45;
-        _grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(0, 104, 145);
-        _grid.DefaultCellStyle.SelectionForeColor = Color.White;
+        _grid.DefaultCellStyle.SelectionBackColor = WorkspaceTheme.Selection;
+        _grid.DefaultCellStyle.SelectionForeColor = WorkspaceTheme.Text;
         _grid.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
         _grid.DefaultCellStyle.Padding = new Padding(4);
         _grid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCellsExceptHeaders;
-        _grid.GridColor = Color.FromArgb(217, 224, 234);
+        _grid.GridColor = Color.FromArgb(212, 219, 229);
         _grid.BorderStyle = BorderStyle.None;
-        _grid.BackgroundColor = Color.White;
-        _grid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(240, 245, 250);
+        _grid.BackgroundColor = WorkspaceTheme.Surface;
+        _grid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(238, 242, 247);
         _grid.EditMode = DataGridViewEditMode.EditOnEnter;
     }
 
@@ -67,7 +73,7 @@ public partial class ReviewForm : UserControl
                 var name = pair.Value.Split('.')[0];
                 var row = _grid.Rows[_grid.Rows.Add(key, (ManualCodes.Contains(key) ? "★ " : "") + name,
                     "Анализируется", next.Edits.GetValueOrDefault(key, "—"), "—")];
-                if (ManualCodes.Contains(key)) row.DefaultCellStyle.BackColor = Color.LemonChiffon;
+                if (ManualCodes.Contains(key)) row.DefaultCellStyle.BackColor = Color.FromArgb(255, 243, 210);
                 if (key is "A1.3" or "A3.4") ((DataGridViewComboBoxCell)row.Cells[3]).Items.Remove("2");
             }
             RenderCall();
@@ -132,6 +138,15 @@ public partial class ReviewForm : UserControl
         if (!exporting && index >= 0 && index < batch.Length) calls.SelectedIndex = index;
     }
 
+    public void StopPendingCalls()
+    {
+        foreach (var call in batch.Where(c => !c.Ready && c.Error == null)) {
+            call.Error = "Остановлено";
+            SetState(call, call.Error);
+        }
+        RenderCall();
+    }
+
     public void BatchFinished()
     {
         running = false;
@@ -149,11 +164,11 @@ public partial class ReviewForm : UserControl
         foreach (DataGridViewRow row in _grid.Rows) {
             string key = (string)row.Cells[0].Value;
             facts.TryGetValue(key, out var m);
-            string state = m?.Groups[3].Value.Trim() ?? (active.Error == null ? "Анализируется" : "Ошибка анализа");
+            string state = m?.Groups[3].Value.Trim() ?? (active.Error switch { null => "Анализируется", "Остановлено" => "Остановлено", _ => "Ошибка анализа" });
             row.Tag = new Criterion(key, rules[key].Split('.')[0], state,
                 m?.Groups[4].Value.Replace("\\|", "|") ?? active.Error ?? "", ManualCodes.Contains(key));
             row.Cells[2].Value = state == "Не удалось оценить" ? "Требует перепроверки" : state;
-            row.Cells[2].Style.BackColor = state is "Неприменимо" or "Требуется проверка" or "Не удалось оценить" ? Color.PeachPuff : Color.Empty;
+            row.Cells[2].Style.BackColor = state is "Неприменимо" or "Требуется проверка" or "Не удалось оценить" ? Color.FromArgb(255, 216, 181) : Color.Empty;
             row.Cells[2].ToolTipText = state;
             row.Cells[4].Value = scores.GetValueOrDefault(key, "—");
         }
@@ -304,7 +319,7 @@ public partial class ReviewForm : UserControl
         if (all || errors.Count > 0) {
             string summary = $"Сохранено отчётов: {targets.Length - errors.Count} из {targets.Length}.";
             if (all && targets.Length < batch.Length)
-                summary += $"\nЗвонков с ошибкой анализа: {batch.Length - targets.Length}.";
+                summary += $"\nПропущено из-за ошибки или остановки: {batch.Length - targets.Length}.";
             MessageBox.Show(this, summary + "\n" + string.Join("\n", errors), "Экспорт Excel");
         }
     }
