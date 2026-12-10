@@ -36,7 +36,7 @@ def excel_score(code, status, scores):
     if status == "Не удалось оценить":
         return min(1, int(scores.get(code, 0))), "Требует перепроверки. Предварительная оценка по контексту."
     if status == "Требуется проверка":
-        return 1, "Автоматически выставлен 1 балл. Требуется проверка РОПа."
+        return 1, "Автоматически выставлен 1 балл. Требуется ручная проверка."
     if code in scores:
         return int(scores[code]), ""
     if status == "Выполнено":

@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace KamGorodPrototype;
 
-public partial class ReviewForm : Form
+public partial class ReviewForm : UserControl
 {
     private sealed record Criterion(string Code, string Name, string Status, string Evidence, bool Manual);
     private static readonly HashSet<string> ManualCodes = ["C2", "C3", "C4"];
@@ -11,6 +11,22 @@ public partial class ReviewForm : Form
     public ReviewForm()
     {
         InitializeComponent();
+        _grid.EnableHeadersVisualStyles = false;
+        _grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(48, 56, 75);
+        _grid.ColumnHeadersDefaultCellStyle.ForeColor = Color.White;
+        _grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Color.FromArgb(48, 56, 75);
+        _grid.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.True;
+        _grid.ColumnHeadersHeight = 45;
+        _grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(0, 104, 145);
+        _grid.DefaultCellStyle.SelectionForeColor = Color.White;
+        _grid.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+        _grid.DefaultCellStyle.Padding = new Padding(4);
+        _grid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCellsExceptHeaders;
+        _grid.GridColor = Color.FromArgb(217, 224, 234);
+        _grid.BorderStyle = BorderStyle.None;
+        _grid.BackgroundColor = Color.White;
+        _grid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(240, 245, 250);
+        _grid.EditMode = DataGridViewEditMode.EditOnEnter;
     }
 
     private sealed class Call(string name, string path)
@@ -69,6 +85,7 @@ public partial class ReviewForm : Form
         };
         _grid.CurrentCellChanged += (_, _) => ShowDetails();
         calls.SelectedIndex = 0;
+        calls.SelectionChangeCommitted += (_, _) => CallSelected?.Invoke(calls.SelectedIndex);
     }
 
     private void SetState(Call call, string state)
@@ -106,26 +123,19 @@ public partial class ReviewForm : Form
         if (active == batch[index]) RenderCall();
     }
 
-    private void CloseReview(object? sender, EventArgs e) => Close();
+    public bool HasUnsaved => batch.Any(c => !c.Saved && (c.Ready || c.Edits.Count > 0));
+    public bool IsExporting => exporting;
+    public event Action<int>? CallSelected;
+
+    public void SelectCall(int index)
+    {
+        if (!exporting && index >= 0 && index < batch.Length) calls.SelectedIndex = index;
+    }
 
     public void BatchFinished()
     {
         running = false;
         saveAll.Enabled = !exporting && batch.Any(c => c.Ready);
-    }
-
-    protected override void OnFormClosing(FormClosingEventArgs e)
-    {
-        if (e.CloseReason == CloseReason.UserClosing && !lifetime.IsCancellationRequested) {
-            if (running || exporting) {
-                e.Cancel = true;
-                WindowState = FormWindowState.Minimized;
-            } else if (batch.Any(c => c.Ready && !c.Saved)) {
-                e.Cancel = MessageBox.Show(this, "Есть звонки без сохранённого Excel. Закрыть и потерять несохранённые правки?",
-                    "Проверка звонков", MessageBoxButtons.YesNo) != DialogResult.Yes;
-            }
-        }
-        base.OnFormClosing(e);
     }
 
     private void RenderCall()
@@ -310,7 +320,7 @@ public partial class ReviewForm : Form
             }
             int maximum = c.Code is "A1.3" or "A3.4" ? 1 : 2;
             string status = value == "0" ? "Не выполнено" : int.Parse(value) == maximum ? "Выполнено" : "Частично выполнено";
-            string evidence = Equals(row.Cells[3].Value, "—") ? "Ручная оценка пропущена." : "Оценка РоП.";
+            string evidence = Equals(row.Cells[3].Value, "—") ? "Ручная оценка пропущена." : "Ручная оценка.";
             evidence += $" Исходный статус Qwen: {c.Status}. {c.Evidence}";
             string codePattern = Regex.Escape(c.Code);
             report = Regex.Replace(report, $@"(?m)^{codePattern} \| [^\r\n]*", _ => $"{c.Code} | {c.Name} | {status} | {evidence}");
