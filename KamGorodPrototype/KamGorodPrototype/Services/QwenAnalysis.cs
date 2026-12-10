@@ -11,7 +11,7 @@ internal sealed partial class QwenServer {
         opportunity: yes если ситуация возникла и была возможность действовать, no если нет ситуации или возможности,
         unknown если запись неоднозначна. context — номера реплик, показывающих возможность или препятствие.
         При пропуске укажи в context эпизод, где менеджер мог действовать. Не считай пропуском обрыв разговора.
-        first и second проверяй отдельно. Для A3 нужны возражение и реакция именно на него. Если жалоб нет, no.
+        first и second проверяй отдельно. Для A3 возражением может быть спокойный отказ, ограничение или перенос решения без жалобы.
         Для A2.3 excluded только при явном ответе, что в ИРО не обучаются, тогда first и second пусты.
         Учитывай соседние реплики, включай все части разорванной фразы. Связывай факты только в одном контексте.
         Примеры ниже не являются доказательствами. Используй только номера из разговора. Баллы и текст не выводи.
@@ -55,7 +55,7 @@ internal sealed partial class QwenServer {
         ["A5.2"] = @"\b(?:рино|сколков\w*)\b"
     };
 
-    public async Task<(string Path, string Report)> AnalyzeCallAsync(string transcriptPath, CancellationToken token){
+    public async Task<(string Path, string Report)> AnalyzeCallAsync(string transcriptPath, CancellationToken token, Action<string>? progress = null){
         _requests = 0;
         string checklist = await File.ReadAllTextAsync(Path.Combine(_projectRoot, "analysis", "checklist.txt"), token);
         var segments = await ReadSegmentsAsync(transcriptPath, token);
@@ -66,7 +66,7 @@ internal sealed partial class QwenServer {
         string call = string.Join("\n", segments.Select(s => s.Input));
         var model = new FileInfo(Path.Combine(_projectRoot, "analysis", "models", ModelFileName));
         // Increment when prompts, validation or report semantics change.
-        const string analysisVersion = "2";
+        const string analysisVersion = "7";
         var shards = model.Directory!.GetFiles(ModelFileName.Replace("00001-of-", "?????-of-"))
             .OrderBy(file => file.Name, StringComparer.Ordinal)
             .Select(file => $"{file.Name}:{file.Length}:{file.LastWriteTimeUtc.Ticks}");
@@ -86,6 +86,18 @@ internal sealed partial class QwenServer {
             HashSet<int>? selected = null, Dictionary<string, HashSet<int>>? anchors = null,
             bool summaryOnly = false){
             string prompt = instruction + "\n" + CompactFormat + "\nТолько " + string.Join(", ", codes);
+            if (codes.Any(code => code.StartsWith("A3.")))
+                prompt += """
+
+                    Для A3 сначала найди конкретное препятствие клиента и последующий диалог по этой теме.
+                    Сведения о бюджете сами по себе не возражение. Важно, мешает ли ограничение принять предложение.
+                    first — реплики клиента с препятствием, second — только реакция менеджера на это препятствие.
+                    Для одного эпизода повтори first во всех применимых пунктах. Не смешивай разные возражения.
+                    Если менеджер мог отреагировать, но сменил тему, укажи yes, first, second=[] и в context его следующую реплику.
+                    no допустимо при отсутствии препятствия или возможности действовать. При обрыве неясного эпизода — unknown.
+                    A3.1: признание позиции. A3.2: вопрос о причине. A3.3: решение именно этой проблемы.
+                    A3.4: конкретный следующий шаг по предложению менеджера. Не переноси одну реакцию на все четыре пункта.
+                    """;
             if (selected != null || summaryOnly) prompt += "\nИсточник неполный. Если нет подтверждения, укажи unknown.";
             foreach (var code in codes){
                 var rule = FactRules[code];
@@ -163,6 +175,7 @@ internal sealed partial class QwenServer {
                 string reason = string.Join(" ", details.Append(note)).Trim().Replace("|", "\\|");
                 rows.TryAdd(code, $"{code} | {criteria[code]} | {Statuses[status]} | {reason}");
             }
+            progress?.Invoke(string.Join("\n", rows.Values.Concat(scores.Select(pair => $"- {pair.Key} {criteria[pair.Key]} — {pair.Value}"))));
             AnalysisStageChanged?.Invoke($"получено оценок {rows.Count}/29");
             return true;
         }
@@ -220,6 +233,26 @@ internal sealed partial class QwenServer {
             var missing = criteria.Keys.Where(c => c.StartsWith(prefix, StringComparison.Ordinal) && !rows.ContainsKey(c)).ToArray();
             if (missing.Length == 0) continue;
             AnalysisStageChanged?.Invoke($"{group.Title} · готово {rows.Count}/29");
+            if (prefix == "A3") {
+                try {
+                    var reactions = await AnalyzeObjectionsAsync(segments, missing, token);
+                    foreach (var (code, reaction) in reactions) {
+                        decisions[code] = reaction.Status;
+                        scores[code] = reaction.Status switch {
+                            "В" when code == "A3.4" => "1",
+                            "В" => "2", "Ч" => "1", "Н" => "0", _ => "—"
+                        };
+                        rows[code] = $"{code} | {criteria[code]} | {Statuses[reaction.Status]} | {reaction.Evidence}";
+                    }
+                    progress?.Invoke(string.Join("\n", rows.Values.Concat(scores.Select(pair => $"- {pair.Key} {criteria[pair.Key]} — {pair.Value}"))));
+                    missing = missing.Except(rows.Keys).ToArray();
+                    if (missing.Length == 0) continue;
+                }
+                catch (Exception ex) when (!token.IsCancellationRequested) {
+                    Diagnostic?.Invoke($"A3: повторная проверка по исходному разговору. {ex.Message}");
+                }
+                AnalysisStageChanged?.Invoke("A3 · 2/2 · проверка по всему разговору");
+            }
             if (await RequestGroup(group.Instruction, call, missing)) continue;
             missing = missing.Except(rows.Keys).ToArray();
             await FindDirectEvidence(group.Instruction, missing);
@@ -254,6 +287,20 @@ internal sealed partial class QwenServer {
         if (foundObjection){
             foreach (var code in criteria.Keys.Where(key => key.StartsWith("A3.") && decisions.GetValueOrDefault(key) == "П"))
                 MarkUncertain(code, "В других пунктах найдено возражение. Требуется проверить возможность реакции.");
+        }
+        var uncertain = decisions.Where(pair => pair.Value == "Д").Select(pair => pair.Key).ToArray();
+        await RateUncertainAsync(uncertain, segments, checklist, rows, scores, token);
+        foreach (string code in uncertain.Append("C3").Distinct()) {
+            if (scores.GetValueOrDefault(code) is null or "—") {
+                scores[code] = "0";
+                rows[code] += " Подтверждённый контекст для оценки отсутствует.";
+            }
+            rows[code] += " Требует перепроверки.";
+        }
+        foreach (var (code, decision) in decisions) {
+            if (decision != "П" || code is "C2" or "C3" or "C4") continue;
+            scores[code] = code is "A1.3" or "A3.4" ? "1" : "2";
+            rows[code] += " Максимальный балл по умолчанию за неприменимость. Требуется перепроверить применимость.";
         }
         bool complete = rows.Count == criteria.Count;
         var report = new StringBuilder();

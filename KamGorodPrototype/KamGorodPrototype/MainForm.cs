@@ -20,6 +20,7 @@ namespace KamGorodPrototype
         private readonly CancellationTokenSource _qwenLifetime = new();
         private bool _qwenReady;
         private bool _analysisRunning;
+        private readonly List<AudioFileItem> _pendingAnalysis = new();
         private readonly Queue<string> _logHistory = new();
         private Form? _logWindow;
         private TextBox? _logText;
@@ -31,9 +32,69 @@ namespace KamGorodPrototype
 
         private string SelectedModel => PythonTranscriber.DefaultModel;
 
+        private readonly List<(ReviewForm View, AudioFileItem[] Items)> _reviews = new();
+        private bool _syncingSelection;
+
+        private void ShowTextPage(object? sender, EventArgs e) => SwitchPage(false);
+        private void ShowAnalysisPage(object? sender, EventArgs e) => SwitchPage(true);
+
+        private void SwitchPage(bool analysis)
+        {
+            analysisPage.Visible = analysis;
+            textPage.Visible = !analysis;
+            var accent = Color.FromArgb(0, 167, 206);
+            var neutral = Color.FromArgb(63, 74, 97);
+            textTab.BackColor = analysis ? neutral : accent;
+            analysisTab.BackColor = analysis ? accent : neutral;
+            textTab.ForeColor = analysis ? Color.White : Color.FromArgb(12, 26, 43);
+            analysisTab.ForeColor = analysis ? Color.FromArgb(12, 26, 43) : Color.White;
+            if (analysis) SyncReview();
+        }
+
+        private void HistoryChanged(object? sender, EventArgs e)
+        {
+            if (history.SelectedIndex < 0) return;
+            var view = _reviews[history.SelectedIndex].View;
+            foreach (var entry in _reviews) entry.View.Visible = entry.View == view;
+            view.BringToFront();
+            if (SelectedFile is { } item)
+                view.SelectCall(Array.IndexOf(_reviews[history.SelectedIndex].Items, item));
+        }
+
+        private void SyncReview()
+        {
+            if (_syncingSelection || SelectedFile is not { } item || history.SelectedIndex < 0) return;
+            int index = history.SelectedIndex;
+            if (!Array.Exists(_reviews[index].Items, file => file == item))
+                index = _reviews.FindLastIndex(entry => entry.Items.Contains(item));
+            if (index < 0) {
+                if (analysisPage.Visible) SwitchPage(false);
+                return;
+            }
+            history.SelectedIndex = index;
+            _reviews[index].View.SelectCall(Array.IndexOf(_reviews[index].Items, item));
+        }
+
+        private void SelectAudio(AudioFileItem item)
+        {
+            if (!_rows.TryGetValue(item, out var row)) return;
+            _syncingSelection = true;
+            try {
+                listViewFiles.SelectedItems.Clear();
+                row.Selected = true;
+                row.EnsureVisible();
+            }
+            finally { _syncingSelection = false; }
+        }
+
         public MainForm(){
             InitializeComponent();
 
+            foreach (Control target in new Control[] { dropZone, queuePanel, queueTitle }) {
+                target.AllowDrop = true;
+                target.DragEnter += ListViewFiles_DragEnter;
+                target.DragDrop += ListViewFiles_DragDrop;
+            }
             btnAddFile.Enabled = true;
             btnAddFile.Click += BtnAddFile_Click;
             btnRemove.Click += BtnRemove_Click;
@@ -50,6 +111,7 @@ namespace KamGorodPrototype
             listViewFiles.SelectedIndexChanged += (_, _) => {
                 UpdateButtons();
                 ShowSelectedTranscript();
+                SyncReview();
             };
             listViewFiles.KeyDown += ListViewFiles_KeyDown;
 
@@ -102,7 +164,7 @@ namespace KamGorodPrototype
 
         private void InitModelSelector(){
             _comboModel.Items.AddRange(new object[] { "Qwen2.5-3B", "Qwen2.5-14B" });
-            _comboModel.SelectedIndex = 0;
+            _comboModel.SelectedItem = "Qwen2.5-14B";
             _comboModel.SelectedIndexChanged += StartQwenOnShown;
         }
 
@@ -149,11 +211,14 @@ namespace KamGorodPrototype
             }
             finally {
                 _loadingQwen = false;
-                if (!IsDisposed && !token.IsCancellationRequested) UpdateButtons();
+                if (!IsDisposed && !token.IsCancellationRequested) {
+                    UpdateButtons();
+                    await StartPendingAnalysisAsync();
+                }
             }
         }
 
-        private static async Task<string?> ExportToExcelAsync(string reportText, string outputXlsxPath, string audioName, CancellationToken token)
+        internal static async Task<string?> ExportToExcelAsync(string reportText, string outputXlsxPath, string audioName, string originalName, CancellationToken token)
         {
             string? root = PythonTranscriber.FindRepoRoot();
             if (root is null || string.IsNullOrWhiteSpace(reportText))
@@ -183,6 +248,7 @@ namespace KamGorodPrototype
             if (!bundled) psi.ArgumentList.Add(scriptPath);
             psi.ArgumentList.Add(outputXlsxPath);
             psi.ArgumentList.Add(audioName);
+            psi.ArgumentList.Add(originalName);
 
             using var proc = Process.Start(psi);
             if (proc is null)
@@ -203,13 +269,40 @@ namespace KamGorodPrototype
 
         private async void BtnAnalyze_Click(object? sender, EventArgs e)
         {
+            await AnalyzeBatchAsync(SelectedForAnalysis().ToArray());
+        }
+
+        private async Task StartPendingAnalysisAsync()
+        {
+            if (!_qwenReady || _analysisRunning || IsRunning || _closeAfterRun ||
+                _qwenLifetime.IsCancellationRequested || _pendingAnalysis.Count == 0) return;
+            var ready = _pendingAnalysis.Where(item => _files.Contains(item) &&
+                item.Status == FileStatus.Done && !string.IsNullOrWhiteSpace(item.JsonPath)).Distinct().ToArray();
+            _pendingAnalysis.Clear();
+            await AnalyzeBatchAsync(ready);
+        }
+
+        private async Task AnalyzeBatchAsync(AudioFileItem[] batch)
+        {
             var server = _qwenServer;
             if (!_qwenReady || _analysisRunning || IsRunning || server is null) return;
-            var batch = SelectedForAnalysis().ToArray();
             if (batch.Length == 0) return;
-            var results = new List<(string Name, string Path, string Text)>();
-            int current = 0;
+            var root = PythonTranscriber.FindRepoRoot();
+            if (root == null) return;
             var token = _qwenLifetime.Token;
+            var review = new ReviewForm(batch.Select(item => (item.FileName, item.JsonPath!)).ToArray(),
+                File.ReadAllText(Path.Combine(root, "analysis", "checklist.txt")), token);
+            review.Dock = DockStyle.Fill;
+            review.CallSelected += index => { if (index >= 0) SelectAudio(batch[index]); };
+            _reviews.Add((review, batch));
+            emptyAnalysis.Visible = false;
+            history.Visible = reviewHost.Visible = true;
+            reviewHost.Controls.Add(review);
+            history.Items.Add($"Проверка звонков   ·   {_comboModel.SelectedItem}   ·   {DateTime.Now:HH:mm:ss}   ·   Файлов: {batch.Length}");
+            if (SelectedFile is { } selected && !batch.Contains(selected)) SelectAudio(batch[0]);
+            history.SelectedIndex = _reviews.Count - 1;
+            SwitchPage(true);
+            int current = 0;
             _analysisRunning = true;
             string stage = "подготовка запроса";
             var elapsed = Stopwatch.StartNew();
@@ -246,39 +339,17 @@ namespace KamGorodPrototype
                     OnStageChanged($"анализ {item.FileName}");
                     try
                     {
-                        var (path, report) = await server.AnalyzeCallAsync(item.JsonPath!, token);
+                        int index = current - 1;
+                        review.StartCall(index);
+                        var (path, report) = await server.AnalyzeCallAsync(item.JsonPath!, token,
+                            snapshot => review.UpdateCall(index, snapshot));
                         token.ThrowIfCancellationRequested();
-
-                        // Determine where to save the .xlsx file (even if 'path' is empty)
-                        string baseFile = !string.IsNullOrWhiteSpace(path) ? path : item.JsonPath!;
-                        string targetXlsx = Path.ChangeExtension(baseFile, ".xlsx");
-                        if (string.Equals(baseFile, item.JsonPath, StringComparison.OrdinalIgnoreCase))
-                            targetXlsx = Path.Combine(
-                                Path.GetDirectoryName(baseFile)!,
-                                Path.GetFileNameWithoutExtension(baseFile) + "_analysis.xlsx");
-
-                        string finalPath = path;
-                        try
-                        {
-                            OnStageChanged($"экспорт в Excel {item.FileName}");
-                            var excelPath = await ExportToExcelAsync(report, targetXlsx, item.FileName, token);
-                            if (!string.IsNullOrEmpty(excelPath))
-                            {
-                                finalPath = excelPath;
-                                LogAnalysis($"Отчёт (Excel): {excelPath}");
-                            }
-                        }
-                        catch (Exception ex) when (!token.IsCancellationRequested)
-                        {
-                            LogAnalysis($"Ошибка экспорта Excel для {item.FileName}: {ex.Message}");
-                        }
-
-                        results.Add((item.FileName, finalPath, report));
+                        review.FinishCall(index, report, Path.ChangeExtension(path, ".xlsx"));
                     }
                     catch (Exception ex) when (!token.IsCancellationRequested)
                     {
                         LogAnalysis($"Ошибка оценки {item.FileName}: {ex.Message}");
-                        results.Add((item.FileName, "", $"Ошибка оценки: {ex.Message}"));
+                        review.FailCall(current - 1, ex.Message);
                     }
                 }
             }
@@ -299,30 +370,7 @@ namespace KamGorodPrototype
                     UpdateButtons();
                 }
             }
-            var viewer = new Form
-            {
-                Text = "Результаты оценки звонков",
-                Width = 1000,
-                Height = 700,
-                StartPosition = FormStartPosition.CenterParent
-            };
-            var tabs = new TabControl { Dock = DockStyle.Fill };
-            foreach (var result in results)
-            {
-                var tab = new TabPage(result.Name);
-                tab.Controls.Add(new RichTextBox
-                {
-                    Dock = DockStyle.Fill,
-                    ReadOnly = true,
-                    DetectUrls = false,
-                    Text = result.Text
-                });
-                if (result.Path.Length > 0)
-                    tab.Controls.Add(new TextBox { Dock = DockStyle.Bottom, ReadOnly = true, Text = result.Path });
-                tabs.TabPages.Add(tab);
-            }
-            viewer.Controls.Add(tabs);
-            viewer.Show(this);
+            review.BatchFinished();
         }
 
 
@@ -339,7 +387,7 @@ namespace KamGorodPrototype
         }
 
         private void ListViewFiles_DragEnter(object? sender, DragEventArgs e){
-            e.Effect = e.Data?.GetDataPresent(DataFormats.FileDrop) == true
+            e.Effect = !IsRunning && e.Data?.GetDataPresent(DataFormats.FileDrop) == true
                 ? DragDropEffects.Copy
                 : DragDropEffects.None;
         }
@@ -384,7 +432,8 @@ namespace KamGorodPrototype
                 AddRow(item);
             }
             listViewFiles.EndUpdate();
-
+            if (listViewFiles.SelectedItems.Count == 0 && listViewFiles.Items.Count > 0)
+                listViewFiles.Items[0].Selected = true;
             UpdateButtons();
 
             if (skipped.Count > 0){
@@ -416,7 +465,8 @@ namespace KamGorodPrototype
                 listViewFiles.Items.Remove(row);
             }
             listViewFiles.EndUpdate();
-
+            if (listViewFiles.SelectedItems.Count == 0 && listViewFiles.Items.Count > 0)
+                listViewFiles.Items[0].Selected = true;
             UpdateButtons();
             ShowSelectedTranscript();
         }
@@ -447,6 +497,8 @@ namespace KamGorodPrototype
 
             var byPath = batch.ToDictionary(f => NormalizePath(f.FilePath), StringComparer.OrdinalIgnoreCase);
 
+            SwitchPage(false);
+            bool cancelled = false;
             _cts = new CancellationTokenSource();
             UpdateButtons();
 
@@ -458,12 +510,13 @@ namespace KamGorodPrototype
                     _cts.Token);
             }
             catch (OperationCanceledException){
-
+                cancelled = true;
             }
             catch (Exception ex){
                 MessageBox.Show(this, ex.Message, "Ошибка транскрибации", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally{
+                cancelled |= _cts.IsCancellationRequested;
                 var reason = _cts.IsCancellationRequested ? "обработка прервана" : "обработка не завершена";
                 foreach (var item in batch.Where(f => f.Status is FileStatus.Queued or FileStatus.Processing)){
                     item.Status = FileStatus.Error;
@@ -478,6 +531,12 @@ namespace KamGorodPrototype
                 if (_closeAfterRun)
                     BeginInvoke(Close);
             }
+            if (cancelled || _closeAfterRun || IsDisposed) return;
+            _pendingAnalysis.AddRange(batch.Where(item => item.Status == FileStatus.Done &&
+                !string.IsNullOrWhiteSpace(item.JsonPath)));
+            if (!_qwenReady && _pendingAnalysis.Count > 0)
+                LogAnalysis("Транскрипты готовы. Автоматический анализ ожидает запуска Qwen.");
+            await StartPendingAnalysisAsync();
         }
 
         private void ApplyEvent(TranscriptionEvent ev, Dictionary<string, AudioFileItem> byPath, List<AudioFileItem> batch, string model){
@@ -526,9 +585,18 @@ namespace KamGorodPrototype
         }
 
         private void MainForm_FormClosing(object? sender, FormClosingEventArgs e){
-            if (!IsRunning)
+            if (_reviews.Any(entry => entry.View.IsExporting)) {
+                e.Cancel = true;
+                MessageBox.Show(this, "Идёт сохранение Excel. Дождитесь завершения экспорта.");
                 return;
-
+            }
+            if (!_closeAfterRun && (_analysisRunning || _reviews.Any(entry => entry.View.HasUnsaved)) &&
+                MessageBox.Show(this, "Есть активный анализ или несохранённые оценки. Закрыть приложение?",
+                    "Анализ звонков", MessageBoxButtons.YesNo) != DialogResult.Yes) {
+                e.Cancel = true;
+                return;
+            }
+            if (!IsRunning) return;
             e.Cancel = true;
             var answer = MessageBox.Show(this,
                 "Идёт транскрибация. Прервать и выйти?\nУже готовые транскрипты сохранятся.",
@@ -566,7 +634,14 @@ namespace KamGorodPrototype
             row.SubItems[2].Text = item.Duration is { } d ? d.ToString(@"mm\:ss") : "—";
             row.SubItems[3].Text = item.StatusText;
             row.ToolTipText = item.FilePath;
-            row.ForeColor = item.Status == FileStatus.Error ? Color.Firebrick : SystemColors.WindowText;
+            row.ForeColor = item.Status switch {
+                FileStatus.Error => Color.Salmon,
+                FileStatus.Done => Color.FromArgb(142, 226, 193),
+                FileStatus.Processing => Color.FromArgb(134, 210, 247),
+                _ => Color.WhiteSmoke
+            };
+            if (item.Status == FileStatus.Processing)
+                recognitionStatus.Text = $"GigaAM · {item.Progress}% · {item.FileName}";
 
             if (ReferenceEquals(item, SelectedFile))
                 ShowSelectedTranscript();
@@ -610,11 +685,11 @@ namespace KamGorodPrototype
                     break;
 
                 case FileStatus.Processing:
-                    AppendColored(item.Progress > 0 ? $"Идёт распознавание… {item.Progress}%" : "Идёт распознавание GigaAM…", SystemColors.GrayText);
+                    AppendColored(item.Progress > 0 ? $"Идёт распознавание… {item.Progress}%" : "Идёт распознавание GigaAM…", Color.FromArgb(0, 107, 145));
                     break;
 
                 default:
-                    AppendColored("Файл ещё не распознан", SystemColors.GrayText);
+                    AppendColored("Файл ещё не распознан", Color.FromArgb(0, 107, 145));
                     break;
             }
         }
@@ -638,11 +713,11 @@ namespace KamGorodPrototype
             foreach (var line in lines){
                 var close = line.StartsWith('[') ? line.IndexOf(']') : -1;
                 if (close > 0){
-                    AppendColored(line[..(close + 1)], SystemColors.GrayText);
-                    AppendColored(line[(close + 1)..] + "\n", SystemColors.WindowText);
+                    AppendColored(line[..(close + 1)], Color.FromArgb(0, 107, 145));
+                    AppendColored(line[(close + 1)..] + "\n", Color.FromArgb(33, 46, 65));
                 }
                 else{
-                    AppendColored(line + "\n", SystemColors.WindowText);
+                    AppendColored(line + "\n", Color.FromArgb(33, 46, 65));
                 }
             }
             richTextTranscript.ResumeLayout();
@@ -664,7 +739,11 @@ namespace KamGorodPrototype
 
         private void UpdateButtons(){
             var running = IsRunning;
-            btnAddFile.Enabled = !running;
+            queueTitle.Text = $"Звонки   ·   {_files.Count}";
+            if (!running) recognitionStatus.Text = _files.Count == 0 ? "GigaAM · Ожидание файлов" :
+                $"GigaAM · Распознано {_files.Count(f => f.Status == FileStatus.Done)} из {_files.Count}";
+            else recognitionStatus.Text = "GigaAM · Подготовка аудио";
+            dropZone.Enabled = btnAddFile.Enabled = !running;
             btnRemove.Enabled = !running && !_analysisRunning && listViewFiles.SelectedItems.Count > 0;
             btnRun.Enabled = !running && _comboModel.Items.Count > 0 && _files.Any(f => f.CanRunWith(SelectedModel));
             _comboModel.Enabled = !_loadingQwen && !_analysisRunning && !running && _comboModel.Items.Count > 0;
