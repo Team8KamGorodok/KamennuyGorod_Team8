@@ -20,6 +20,7 @@ namespace KamGorodPrototype
         private readonly CancellationTokenSource _qwenLifetime = new();
         private bool _qwenReady;
         private bool _analysisRunning;
+        private readonly List<AudioFileItem> _pendingAnalysis = new();
         private readonly Queue<string> _logHistory = new();
         private Form? _logWindow;
         private TextBox? _logText;
@@ -102,7 +103,7 @@ namespace KamGorodPrototype
 
         private void InitModelSelector(){
             _comboModel.Items.AddRange(new object[] { "Qwen2.5-3B", "Qwen2.5-14B" });
-            _comboModel.SelectedIndex = 0;
+            _comboModel.SelectedItem = "Qwen2.5-14B";
             _comboModel.SelectedIndexChanged += StartQwenOnShown;
         }
 
@@ -149,11 +150,14 @@ namespace KamGorodPrototype
             }
             finally {
                 _loadingQwen = false;
-                if (!IsDisposed && !token.IsCancellationRequested) UpdateButtons();
+                if (!IsDisposed && !token.IsCancellationRequested) {
+                    UpdateButtons();
+                    await StartPendingAnalysisAsync();
+                }
             }
         }
 
-        private static async Task<string?> ExportToExcelAsync(string reportText, string outputXlsxPath, string audioName, CancellationToken token)
+        internal static async Task<string?> ExportToExcelAsync(string reportText, string outputXlsxPath, string audioName, string originalName, CancellationToken token)
         {
             string? root = PythonTranscriber.FindRepoRoot();
             if (root is null || string.IsNullOrWhiteSpace(reportText))
@@ -183,6 +187,7 @@ namespace KamGorodPrototype
             if (!bundled) psi.ArgumentList.Add(scriptPath);
             psi.ArgumentList.Add(outputXlsxPath);
             psi.ArgumentList.Add(audioName);
+            psi.ArgumentList.Add(originalName);
 
             using var proc = Process.Start(psi);
             if (proc is null)
@@ -203,13 +208,31 @@ namespace KamGorodPrototype
 
         private async void BtnAnalyze_Click(object? sender, EventArgs e)
         {
+            await AnalyzeBatchAsync(SelectedForAnalysis().ToArray());
+        }
+
+        private async Task StartPendingAnalysisAsync()
+        {
+            if (!_qwenReady || _analysisRunning || IsRunning || _closeAfterRun ||
+                _qwenLifetime.IsCancellationRequested || _pendingAnalysis.Count == 0) return;
+            var ready = _pendingAnalysis.Where(item => _files.Contains(item) &&
+                item.Status == FileStatus.Done && !string.IsNullOrWhiteSpace(item.JsonPath)).Distinct().ToArray();
+            _pendingAnalysis.Clear();
+            await AnalyzeBatchAsync(ready);
+        }
+
+        private async Task AnalyzeBatchAsync(AudioFileItem[] batch)
+        {
             var server = _qwenServer;
             if (!_qwenReady || _analysisRunning || IsRunning || server is null) return;
-            var batch = SelectedForAnalysis().ToArray();
             if (batch.Length == 0) return;
-            var results = new List<(string Name, string Path, string Text)>();
-            int current = 0;
+            var root = PythonTranscriber.FindRepoRoot();
+            if (root == null) return;
             var token = _qwenLifetime.Token;
+            var review = new ReviewForm(batch.Select(item => (item.FileName, item.JsonPath!)).ToArray(),
+                File.ReadAllText(Path.Combine(root, "analysis", "checklist.txt")), token);
+            review.Show(this);
+            int current = 0;
             _analysisRunning = true;
             string stage = "подготовка запроса";
             var elapsed = Stopwatch.StartNew();
@@ -246,39 +269,17 @@ namespace KamGorodPrototype
                     OnStageChanged($"анализ {item.FileName}");
                     try
                     {
-                        var (path, report) = await server.AnalyzeCallAsync(item.JsonPath!, token);
+                        int index = current - 1;
+                        review.StartCall(index);
+                        var (path, report) = await server.AnalyzeCallAsync(item.JsonPath!, token,
+                            snapshot => review.UpdateCall(index, snapshot));
                         token.ThrowIfCancellationRequested();
-
-                        // Determine where to save the .xlsx file (even if 'path' is empty)
-                        string baseFile = !string.IsNullOrWhiteSpace(path) ? path : item.JsonPath!;
-                        string targetXlsx = Path.ChangeExtension(baseFile, ".xlsx");
-                        if (string.Equals(baseFile, item.JsonPath, StringComparison.OrdinalIgnoreCase))
-                            targetXlsx = Path.Combine(
-                                Path.GetDirectoryName(baseFile)!,
-                                Path.GetFileNameWithoutExtension(baseFile) + "_analysis.xlsx");
-
-                        string finalPath = path;
-                        try
-                        {
-                            OnStageChanged($"экспорт в Excel {item.FileName}");
-                            var excelPath = await ExportToExcelAsync(report, targetXlsx, item.FileName, token);
-                            if (!string.IsNullOrEmpty(excelPath))
-                            {
-                                finalPath = excelPath;
-                                LogAnalysis($"Отчёт (Excel): {excelPath}");
-                            }
-                        }
-                        catch (Exception ex) when (!token.IsCancellationRequested)
-                        {
-                            LogAnalysis($"Ошибка экспорта Excel для {item.FileName}: {ex.Message}");
-                        }
-
-                        results.Add((item.FileName, finalPath, report));
+                        review.FinishCall(index, report, Path.ChangeExtension(path, ".xlsx"));
                     }
                     catch (Exception ex) when (!token.IsCancellationRequested)
                     {
                         LogAnalysis($"Ошибка оценки {item.FileName}: {ex.Message}");
-                        results.Add((item.FileName, "", $"Ошибка оценки: {ex.Message}"));
+                        review.FailCall(current - 1, ex.Message);
                     }
                 }
             }
@@ -299,30 +300,7 @@ namespace KamGorodPrototype
                     UpdateButtons();
                 }
             }
-            var viewer = new Form
-            {
-                Text = "Результаты оценки звонков",
-                Width = 1000,
-                Height = 700,
-                StartPosition = FormStartPosition.CenterParent
-            };
-            var tabs = new TabControl { Dock = DockStyle.Fill };
-            foreach (var result in results)
-            {
-                var tab = new TabPage(result.Name);
-                tab.Controls.Add(new RichTextBox
-                {
-                    Dock = DockStyle.Fill,
-                    ReadOnly = true,
-                    DetectUrls = false,
-                    Text = result.Text
-                });
-                if (result.Path.Length > 0)
-                    tab.Controls.Add(new TextBox { Dock = DockStyle.Bottom, ReadOnly = true, Text = result.Path });
-                tabs.TabPages.Add(tab);
-            }
-            viewer.Controls.Add(tabs);
-            viewer.Show(this);
+            review.BatchFinished();
         }
 
 
@@ -447,6 +425,7 @@ namespace KamGorodPrototype
 
             var byPath = batch.ToDictionary(f => NormalizePath(f.FilePath), StringComparer.OrdinalIgnoreCase);
 
+            bool cancelled = false;
             _cts = new CancellationTokenSource();
             UpdateButtons();
 
@@ -458,12 +437,13 @@ namespace KamGorodPrototype
                     _cts.Token);
             }
             catch (OperationCanceledException){
-
+                cancelled = true;
             }
             catch (Exception ex){
                 MessageBox.Show(this, ex.Message, "Ошибка транскрибации", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally{
+                cancelled |= _cts.IsCancellationRequested;
                 var reason = _cts.IsCancellationRequested ? "обработка прервана" : "обработка не завершена";
                 foreach (var item in batch.Where(f => f.Status is FileStatus.Queued or FileStatus.Processing)){
                     item.Status = FileStatus.Error;
@@ -478,6 +458,12 @@ namespace KamGorodPrototype
                 if (_closeAfterRun)
                     BeginInvoke(Close);
             }
+            if (cancelled || _closeAfterRun || IsDisposed) return;
+            _pendingAnalysis.AddRange(batch.Where(item => item.Status == FileStatus.Done &&
+                !string.IsNullOrWhiteSpace(item.JsonPath)));
+            if (!_qwenReady && _pendingAnalysis.Count > 0)
+                LogAnalysis("Транскрипты готовы. Автоматический анализ ожидает запуска Qwen.");
+            await StartPendingAnalysisAsync();
         }
 
         private void ApplyEvent(TranscriptionEvent ev, Dictionary<string, AudioFileItem> byPath, List<AudioFileItem> batch, string model){
