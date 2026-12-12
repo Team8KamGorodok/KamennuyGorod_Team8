@@ -799,7 +799,8 @@ namespace KamGorodPrototype
         private static string FormatDuration(TimeSpan d) =>
             d.TotalHours >= 1 ? d.ToString(@"h\:mm\:ss") : d.ToString(@"mm\:ss");
 
-        private void UpdateButtons(){
+        private void UpdateButtons()
+        {
             var running = IsRunning;
             queueTitle.Text = $"Звонки   ·   {_files.Count}";
             if (!running) recognitionStatus.Text = _files.Count == 0 ? "GigaAM · Ожидание файлов" :
@@ -813,6 +814,28 @@ namespace KamGorodPrototype
             listViewFiles.AllowDrop = !running;
             btnStop.Enabled = _cts is { IsCancellationRequested: false } ||
                 _analysisCts is { IsCancellationRequested: false } || _pendingAnalysis.Count > 0;
+
+            StyleActionButton(btnRun, btnRun.Enabled, Color.FromArgb(221, 88, 0));
+            StyleActionButton(btnStop, btnStop.Enabled, Color.FromArgb(196, 56, 51));
+        }
+
+        private static void StyleActionButton(WorkspaceButton button, bool active, Color activeBack)
+        {
+            if (active)
+            {
+                button.BackColor = activeBack;
+                button.ForeColor = Color.White;
+                button.FlatAppearance.BorderSize = 0;
+                button.Cursor = Cursors.Hand;
+            }
+            else
+            {
+                button.BackColor = Color.FromArgb(37, 43, 56);
+                button.FlatAppearance.BorderSize = 1;
+                button.FlatAppearance.BorderColor = Color.FromArgb(88, 99, 118);
+                button.Cursor = Cursors.Default;
+            }
+            button.Invalidate();
         }
 
         private static string FormatSize(long bytes) => bytes switch{

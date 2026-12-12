@@ -11,6 +11,7 @@ public partial class ReviewForm : UserControl
     public ReviewForm()
     {
         InitializeComponent();
+        SetupResizableDetails();
         WorkspaceTheme.StylePicker(calls);
         _grid.DefaultCellStyle.BackColor = WorkspaceTheme.Surface;
         _grid.DefaultCellStyle.ForeColor = WorkspaceTheme.Text;
@@ -121,6 +122,7 @@ public partial class ReviewForm : UserControl
         SetState(call, "Готов к проверке");
         if (active == call) RenderCall();
     }
+
 
     public void FailCall(int index, string error)
     {
@@ -346,5 +348,81 @@ public partial class ReviewForm : UserControl
                 : report.TrimEnd() + Environment.NewLine + scoreLine + Environment.NewLine;
         }
         return report;
+    }
+    private void SetupResizableDetails()
+    {
+        int gap = details.Top - _grid.Bottom; // 12px in designer
+        if (gap < 4) gap = 10;
+
+        var splitter = new Panel
+        {
+            Location = new Point(_grid.Left, _grid.Bottom + 2),
+            Size = new Size(_grid.Width, Math.Max(6, gap - 4)),
+            Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+            Cursor = Cursors.SizeNS,
+            BackColor = Color.Transparent
+        };
+
+        // Draw a subtle centered grab handle so the user sees it can be dragged
+        splitter.Paint += (_, e) =>
+        {
+            int w = 44 * DeviceDpi / 96;
+            int h = Math.Max(2, 2 * DeviceDpi / 96);
+            int x = (splitter.Width - w) / 2;
+            int y = (splitter.Height - h) / 2;
+            using var brush = new SolidBrush(Color.FromArgb(165, 176, 192));
+            e.Graphics.FillRectangle(brush, x, y, w, h);
+        };
+
+        Controls.Add(splitter);
+        splitter.BringToFront();
+
+        bool dragging = false;
+        int dragStartY = 0;
+        int startDetailsTop = 0;
+        int startDetailsHeight = 0;
+        int startGridHeight = 0;
+
+        splitter.MouseDown += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Left) return;
+            dragging = true;
+            dragStartY = Cursor.Position.Y;
+            startDetailsTop = details.Top;
+            startDetailsHeight = details.Height;
+            startGridHeight = _grid.Height;
+            splitter.Capture = true;
+        };
+
+        splitter.MouseMove += (_, _) =>
+        {
+            if (!dragging) return;
+
+            int minGridHeight = 160 * DeviceDpi / 96;
+            int minDetailsHeight = 90 * DeviceDpi / 96;
+
+            // Positive delta = mouse moved UP (make details taller, grid shorter)
+            int delta = dragStartY - Cursor.Position.Y;
+
+            int maxUp = startGridHeight - minGridHeight;
+            int maxDown = startDetailsHeight - minDetailsHeight;
+            delta = Math.Clamp(delta, -maxDown, maxUp);
+
+            SuspendLayout();
+            _grid.Height = startGridHeight - delta;
+            splitter.Top = _grid.Bottom + 2;
+
+            int newTop = startDetailsTop - delta;
+            int newHeight = startDetailsHeight + delta;
+            details.SetBounds(details.Left, newTop, details.Width, newHeight);
+            reviewRequest.SetBounds(reviewRequest.Left, newTop, reviewRequest.Width, newHeight);
+            ResumeLayout();
+        };
+
+        splitter.MouseUp += (_, _) =>
+        {
+            dragging = false;
+            splitter.Capture = false;
+        };
     }
 }
