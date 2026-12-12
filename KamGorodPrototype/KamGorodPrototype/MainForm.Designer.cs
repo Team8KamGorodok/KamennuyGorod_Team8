@@ -1,263 +1,398 @@
-﻿namespace KamGorodPrototype
+namespace KamGorodPrototype;
+
+partial class MainForm
 {
-    partial class MainForm
+    private Panel actionsPanel;
+    private Label workspaceTitle;
+    private WorkspaceButton btnAnalysisLog;
+    private Label lblModel;
+    private ComboBox _comboModel;
+    private WorkspaceButton btnRun;
+    private WorkspaceButton btnStop;
+    private Panel divider;
+    private Label recognitionStatus;
+    private Label _qwenStatus;
+    private ProgressBar _qwenProgress;
+    private Panel queuePanel;
+    private Label queueTitle;
+    private WorkspaceButton btnAddFile;
+    private WorkspaceButton btnRemove;
+    private WorkspaceButton dropZone;
+    private ListView listViewFiles;
+    private ColumnHeader colFile;
+    private ColumnHeader colSize;
+    private ColumnHeader colDuration;
+    private ColumnHeader colStatus;
+    private Panel workspace;
+    private Panel textPage;
+    private Label transcriptInfo;
+    private Panel transcriptRule;
+    private Label lblTranscriptTitle;
+    private RichTextBox richTextTranscript;
+    private ComboBox history;
+    private Panel reviewHost;
+    private Panel analysisPage;
+    private Label emptyAnalysis;
+    private TableLayoutPanel navigation;
+    private WorkspaceButton textTab;
+    private WorkspaceButton analysisTab;
+
+    private void InitializeComponent()
     {
-
-        private System.ComponentModel.IContainer components = null;
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing && (components != null))
-            {
-                components.Dispose();
-            }
-            base.Dispose(disposing);
-        }
-
-        #region Windows Form Designer generated code
-
-        /// <summary>
-        ///  Required method for Designer support - do not modify
-        ///  the contents of this method with the code editor.
-        /// </summary>
-        private void InitializeComponent()
-        {
-            toolStripMain = new ToolStrip();
-            btnAddFile = new ToolStripButton();
-            btnRemove = new ToolStripButton();
-            toolStripSeparator1 = new ToolStripSeparator();
-            btnRun = new ToolStripButton();
-            modelSeparator = new ToolStripSeparator();
-            lblModel = new ToolStripLabel();
-            _comboModel = new ToolStripComboBox();
-            analysisSeparator = new ToolStripSeparator();
-            _qwenProgress = new ToolStripProgressBar();
-            _qwenStatus = new ToolStripLabel();
-            _btnAnalyze = new ToolStripButton();
-            btnAnalysisLog = new ToolStripButton();
-            splitContainerMain = new SplitContainer();
-            listViewFiles = new ListView();
-            colFile = new ColumnHeader();
-            colSize = new ColumnHeader();
-            colDuration = new ColumnHeader();
-            colStatus = new ColumnHeader();
-            tableTranscript = new TableLayoutPanel();
-            lblTranscriptTitle = new Label();
-            richTextTranscript = new RichTextBox();
-            toolStripMain.SuspendLayout();
-            ((System.ComponentModel.ISupportInitialize)splitContainerMain).BeginInit();
-            splitContainerMain.Panel1.SuspendLayout();
-            splitContainerMain.Panel2.SuspendLayout();
-            splitContainerMain.SuspendLayout();
-            tableTranscript.SuspendLayout();
-            SuspendLayout();
-            // 
-            // toolStripMain
-            // 
-            toolStripMain.GripStyle = ToolStripGripStyle.Hidden;
-            toolStripMain.ImageScalingSize = new Size(20, 20);
-            toolStripMain.Items.AddRange(new ToolStripItem[] { btnAddFile, btnRemove, toolStripSeparator1, btnRun, modelSeparator, lblModel, _comboModel, analysisSeparator, _qwenProgress, _qwenStatus, _btnAnalyze, btnAnalysisLog });
-            modelSeparator.Name = "modelSeparator";
-            lblModel.Name = "lblModel";
-            _comboModel.Name = "_comboModel";
-            analysisSeparator.Name = "analysisSeparator";
-            _qwenProgress.Name = "_qwenProgress";
-            _qwenStatus.Name = "_qwenStatus";
-            _btnAnalyze.Name = "_btnAnalyze";
-            btnAnalysisLog.Name = "btnAnalysisLog";
-            lblModel.Text = "Модель:";
-            _comboModel.DropDownStyle = ComboBoxStyle.DropDownList;
-            _comboModel.Size = new Size(110, 25);
-            _qwenProgress.Style = ProgressBarStyle.Marquee;
-            _qwenProgress.MarqueeAnimationSpeed = 35;
-            _qwenProgress.Size = new Size(75, 20);
-            _qwenProgress.Visible = false;
-            _qwenStatus.Text = "Qwen: ожидание";
-            _btnAnalyze.Text = "Оценить выбранные";
-            _btnAnalyze.ToolTipText = "Оценить выбранные готовые звонки (Ctrl или Shift для выбора нескольких)";
-            _btnAnalyze.Enabled = false;
-            _btnAnalyze.Click += BtnAnalyze_Click;
-            btnAnalysisLog.Text = "Журнал Qwen";
-            btnAnalysisLog.Click += BtnAnalysisLog_Click;
-            toolStripMain.Location = new Point(0, 0);
-            toolStripMain.Name = "toolStripMain";
-            toolStripMain.Padding = new Padding(6, 2, 6, 2);
-            toolStripMain.Size = new Size(1097, 27);
-            toolStripMain.TabIndex = 0;
-            // 
-            // btnAddFile
-            // 
-            btnAddFile.DisplayStyle = ToolStripItemDisplayStyle.Text;
-            btnAddFile.Enabled = false;
-            btnAddFile.Name = "btnAddFile";
-            btnAddFile.Size = new Size(95, 20);
-            btnAddFile.Text = "Добавить файл";
-            // 
-            // btnRemove
-            // 
-            btnRemove.DisplayStyle = ToolStripItemDisplayStyle.Text;
-            btnRemove.Enabled = false;
-            btnRemove.Name = "btnRemove";
-            btnRemove.Size = new Size(55, 20);
-            btnRemove.Text = "Удалить";
-            // 
-            // toolStripSeparator1
-            // 
-            toolStripSeparator1.Name = "toolStripSeparator1";
-            toolStripSeparator1.Size = new Size(6, 23);
-            // 
-            // btnRun
-            // 
-            btnRun.DisplayStyle = ToolStripItemDisplayStyle.Text;
-            btnRun.Enabled = false;
-            btnRun.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
-            btnRun.Name = "btnRun";
-            btnRun.Size = new Size(68, 20);
-            btnRun.Text = "Запустить";
-            // 
-            // splitContainerMain
-            // 
-            splitContainerMain.Dock = DockStyle.Fill;
-            splitContainerMain.Location = new Point(0, 27);
-            splitContainerMain.Name = "splitContainerMain";
-            // 
-            // splitContainerMain.Panel1
-            // 
-            splitContainerMain.Panel1.Controls.Add(listViewFiles);
-            splitContainerMain.Panel1.Padding = new Padding(6, 6, 0, 6);
-            splitContainerMain.Panel1MinSize = 300;
-            // 
-            // splitContainerMain.Panel2
-            // 
-            splitContainerMain.Panel2.Controls.Add(tableTranscript);
-            splitContainerMain.Panel2.Padding = new Padding(0, 6, 6, 6);
-            splitContainerMain.Panel2MinSize = 300;
-            splitContainerMain.Size = new Size(1097, 548);
-            splitContainerMain.SplitterDistance = 558;
-            splitContainerMain.SplitterWidth = 5;
-            splitContainerMain.TabIndex = 1;
-            // 
-            // listViewFiles
-            // 
-            listViewFiles.Columns.AddRange(new ColumnHeader[] { colFile, colSize, colDuration, colStatus });
-            listViewFiles.Dock = DockStyle.Fill;
-            listViewFiles.FullRowSelect = true;
-            listViewFiles.GridLines = true;
-            listViewFiles.Location = new Point(6, 6);
-            listViewFiles.Name = "listViewFiles";
-            listViewFiles.Size = new Size(552, 536);
-            listViewFiles.TabIndex = 0;
-            listViewFiles.UseCompatibleStateImageBehavior = false;
-            listViewFiles.View = View.Details;
-            // 
-            // colFile
-            // 
-            colFile.Text = "Файл";
-            colFile.Width = 260;
-            // 
-            // colSize
-            // 
-            colSize.Text = "Размер";
-            colSize.TextAlign = HorizontalAlignment.Right;
-            colSize.Width = 80;
-            // 
-            // colDuration
-            // 
-            colDuration.Text = "Длительность";
-            colDuration.TextAlign = HorizontalAlignment.Right;
-            colDuration.Width = 100;
-            // 
-            // colStatus
-            // 
-            colStatus.Text = "Статус";
-            colStatus.Width = 110;
-            // 
-            // tableTranscript
-            // 
-            tableTranscript.ColumnCount = 1;
-            tableTranscript.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            tableTranscript.Controls.Add(lblTranscriptTitle, 0, 0);
-            tableTranscript.Controls.Add(richTextTranscript, 0, 2);
-            tableTranscript.Dock = DockStyle.Fill;
-            tableTranscript.Location = new Point(0, 6);
-            tableTranscript.Name = "tableTranscript";
-            tableTranscript.RowCount = 3;
-            tableTranscript.RowStyles.Add(new RowStyle());
-            tableTranscript.RowStyles.Add(new RowStyle());
-            tableTranscript.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            tableTranscript.Size = new Size(528, 536);
-            tableTranscript.TabIndex = 0;
-            // 
-            // lblTranscriptTitle
-            // 
-            lblTranscriptTitle.AutoSize = true;
-            lblTranscriptTitle.Dock = DockStyle.Fill;
-            lblTranscriptTitle.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
-            lblTranscriptTitle.Location = new Point(3, 0);
-            lblTranscriptTitle.Name = "lblTranscriptTitle";
-            lblTranscriptTitle.Padding = new Padding(0, 2, 0, 4);
-            lblTranscriptTitle.Size = new Size(522, 25);
-            lblTranscriptTitle.TabIndex = 0;
-            lblTranscriptTitle.Text = "Транскрипт: файл не выбран";
-            // 
-            // richTextTranscript
-            // 
-            richTextTranscript.BackColor = SystemColors.Window;
-            richTextTranscript.Dock = DockStyle.Fill;
-            richTextTranscript.Font = new Font("Segoe UI", 10F);
-            richTextTranscript.Location = new Point(3, 28);
-            richTextTranscript.Name = "richTextTranscript";
-            richTextTranscript.ReadOnly = true;
-            richTextTranscript.Size = new Size(522, 505);
-            richTextTranscript.TabIndex = 2;
-            richTextTranscript.Text = "";
-            // 
-            // MainForm
-            // 
-            AutoScaleDimensions = new SizeF(7F, 15F);
-            AutoScaleMode = AutoScaleMode.Font;
-            ClientSize = new Size(1097, 575);
-            Controls.Add(splitContainerMain);
-            Controls.Add(toolStripMain);
-            MinimumSize = new Size(820, 400);
-            Name = "MainForm";
-            StartPosition = FormStartPosition.CenterScreen;
-            Text = "Прототип";
-            toolStripMain.ResumeLayout(false);
-            toolStripMain.PerformLayout();
-            splitContainerMain.Panel1.ResumeLayout(false);
-            splitContainerMain.Panel2.ResumeLayout(false);
-            ((System.ComponentModel.ISupportInitialize)splitContainerMain).EndInit();
-            splitContainerMain.ResumeLayout(false);
-            tableTranscript.ResumeLayout(false);
-            tableTranscript.PerformLayout();
-            ResumeLayout(false);
-            PerformLayout();
-        }
-
-        #endregion
-
-        private ToolStripSeparator modelSeparator;
-        private ToolStripLabel lblModel;
-        private ToolStripComboBox _comboModel;
-        private ToolStripSeparator analysisSeparator;
-        private ToolStripProgressBar _qwenProgress;
-        private ToolStripLabel _qwenStatus;
-        private ToolStripButton _btnAnalyze;
-        private ToolStripButton btnAnalysisLog;
-        private ToolStrip toolStripMain;
-        private ToolStripButton btnAddFile;
-        private ToolStripButton btnRemove;
-        private ToolStripSeparator toolStripSeparator1;
-        private ToolStripButton btnRun;
-        private SplitContainer splitContainerMain;
-        private ListView listViewFiles;
-        private ColumnHeader colFile;
-        private ColumnHeader colSize;
-        private ColumnHeader colDuration;
-        private ColumnHeader colStatus;
-        private TableLayoutPanel tableTranscript;
-        private Label lblTranscriptTitle;
-        private RichTextBox richTextTranscript;
+        actionsPanel = new Panel();
+        workspaceTitle = new Label();
+        btnAnalysisLog = new WorkspaceButton();
+        lblModel = new Label();
+        _comboModel = new ComboBox();
+        btnRun = new WorkspaceButton();
+        btnStop = new WorkspaceButton();
+        divider = new Panel();
+        recognitionStatus = new Label();
+        _qwenStatus = new Label();
+        _qwenProgress = new ProgressBar();
+        queuePanel = new Panel();
+        queueTitle = new Label();
+        btnAddFile = new WorkspaceButton();
+        btnRemove = new WorkspaceButton();
+        dropZone = new WorkspaceButton();
+        listViewFiles = new ListView();
+        colFile = new ColumnHeader();
+        colSize = new ColumnHeader();
+        colDuration = new ColumnHeader();
+        colStatus = new ColumnHeader();
+        workspace = new Panel();
+        textPage = new Panel();
+        transcriptInfo = new Label();
+        transcriptRule = new Panel();
+        lblTranscriptTitle = new Label();
+        richTextTranscript = new RichTextBox();
+        history = new ComboBox();
+        reviewHost = new Panel();
+        analysisPage = new Panel();
+        emptyAnalysis = new Label();
+        navigation = new TableLayoutPanel();
+        textTab = new WorkspaceButton();
+        analysisTab = new WorkspaceButton();
+        SuspendLayout();
+        AutoScaleDimensions = new SizeF(7F, 15F);
+        AutoScaleMode = AutoScaleMode.Font;
+        ClientSize = new Size(1400, 800);
+        MinimumSize = new Size(1160, 650);
+        BackColor = Color.FromArgb(28, 35, 46);
+        StartPosition = FormStartPosition.CenterScreen;
+        WindowState = FormWindowState.Maximized;
+        Text = "Каменный город · Анализ звонков";
+        actionsPanel.Name = "actionsPanel";
+        actionsPanel.Location = new Point(12, 12);
+        actionsPanel.Size = new Size(412, 256);
+        actionsPanel.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        actionsPanel.BackColor = Color.FromArgb(28, 35, 46);
+        workspaceTitle.Name = "workspaceTitle";
+        workspaceTitle.Location = new Point(16, 7);
+        workspaceTitle.Size = new Size(265, 42);
+        workspaceTitle.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        workspaceTitle.Text = "Анализ звонков";
+        workspaceTitle.Font = new Font("Segoe UI", 18F, FontStyle.Bold);
+        workspaceTitle.ForeColor = Color.FromArgb(232, 237, 245);
+        workspaceTitle.TextAlign = ContentAlignment.MiddleLeft;
+        workspaceTitle.AutoEllipsis = true;
+        btnAnalysisLog.Name = "btnAnalysisLog";
+        btnAnalysisLog.Location = new Point(296, 12);
+        btnAnalysisLog.Size = new Size(100, 31);
+        btnAnalysisLog.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        btnAnalysisLog.Text = "Журнал";
+        btnAnalysisLog.FlatStyle = FlatStyle.Flat;
+        btnAnalysisLog.FlatAppearance.BorderSize = 1;
+        btnAnalysisLog.FlatAppearance.BorderColor = Color.FromArgb(210, 218, 230);
+        btnAnalysisLog.UseVisualStyleBackColor = false;
+        btnAnalysisLog.BackColor = Color.FromArgb(33, 41, 54);
+        btnAnalysisLog.ForeColor = Color.White;
+        btnAnalysisLog.Font = new Font("Segoe UI", 11F, FontStyle.Bold);
+        btnAnalysisLog.Cursor = Cursors.Hand;
+        lblModel.Name = "lblModel";
+        lblModel.Location = new Point(16, 55);
+        lblModel.Size = new Size(110, 29);
+        lblModel.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        lblModel.Text = "Модель";
+        lblModel.Font = new Font("Segoe UI", 11F, FontStyle.Regular);
+        lblModel.ForeColor = Color.FromArgb(183, 196, 216);
+        lblModel.TextAlign = ContentAlignment.MiddleLeft;
+        lblModel.AutoEllipsis = true;
+        _comboModel.Name = "_comboModel";
+        _comboModel.Location = new Point(132, 55);
+        _comboModel.Size = new Size(264, 30);
+        _comboModel.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        _comboModel.DropDownStyle = ComboBoxStyle.DropDownList;
+        _comboModel.FlatStyle = FlatStyle.Flat;
+        _comboModel.Font = new Font("Segoe UI", 11F);
+        btnRun.Name = "btnRun";
+        btnRun.Location = new Point(16, 98);
+        btnRun.Size = new Size(183, 40);
+        btnRun.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        btnRun.Text = "Начать оценку";
+        btnRun.FlatStyle = FlatStyle.Flat;
+        btnRun.FlatAppearance.BorderSize = 0;
+        btnRun.UseVisualStyleBackColor = false;
+        btnRun.BackColor = Color.FromArgb(255, 115, 0);
+        btnRun.ForeColor = Color.FromArgb(255, 255, 255);
+        btnRun.Font = new Font("Segoe UI", 12F, FontStyle.Bold);
+        btnRun.Cursor = Cursors.Hand;
+        btnStop.Name = "btnStop";
+        btnStop.Location = new Point(207, 98);
+        btnStop.Size = new Size(189, 40);
+        btnStop.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        btnStop.Text = "Остановить оценку";
+        btnStop.FlatStyle = FlatStyle.Flat;
+        btnStop.FlatAppearance.BorderSize = 1;
+        btnStop.FlatAppearance.BorderColor = Color.FromArgb(210, 218, 230);
+        btnStop.UseVisualStyleBackColor = false;
+        btnStop.BackColor = Color.FromArgb(33, 41, 54);
+        btnStop.ForeColor = Color.White;
+        btnStop.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
+        btnStop.Cursor = Cursors.Hand;
+        divider.Name = "divider";
+        divider.Location = new Point(16, 153);
+        divider.Size = new Size(380, 1);
+        divider.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        divider.BackColor = Color.FromArgb(85, 97, 120);
+        recognitionStatus.Name = "recognitionStatus";
+        recognitionStatus.Location = new Point(42, 161);
+        recognitionStatus.Size = new Size(354, 28);
+        recognitionStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        recognitionStatus.Text = "GigaAM · Ожидание файлов";
+        recognitionStatus.Font = new Font("Segoe UI", 11F, FontStyle.Regular);
+        recognitionStatus.ForeColor = Color.FromArgb(240, 243, 249);
+        recognitionStatus.TextAlign = ContentAlignment.MiddleLeft;
+        recognitionStatus.AutoEllipsis = true;
+        _qwenStatus.Name = "_qwenStatus";
+        _qwenStatus.Location = new Point(42, 187);
+        _qwenStatus.Size = new Size(354, 49);
+        _qwenStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        _qwenStatus.Text = "Qwen · Подготовка";
+        _qwenStatus.Font = new Font("Segoe UI", 10F, FontStyle.Regular);
+        _qwenStatus.ForeColor = Color.FromArgb(240, 243, 249);
+        _qwenStatus.TextAlign = ContentAlignment.MiddleLeft;
+        _qwenStatus.AutoEllipsis = true;
+        _qwenProgress.Name = "_qwenProgress";
+        _qwenProgress.Location = new Point(16, 242);
+        _qwenProgress.Size = new Size(380, 5);
+        _qwenProgress.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        _qwenProgress.Style = ProgressBarStyle.Marquee;
+        _qwenProgress.Visible = false;
+        queuePanel.Name = "queuePanel";
+        queuePanel.Location = new Point(12, 280);
+        queuePanel.Size = new Size(412, 508);
+        queuePanel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Bottom;
+        queuePanel.BackColor = Color.FromArgb(28, 35, 46);
+        queueTitle.Name = "queueTitle";
+        queueTitle.Location = new Point(16, 12);
+        queueTitle.Size = new Size(160, 32);
+        queueTitle.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        queueTitle.Text = "Звонки";
+        queueTitle.Font = new Font("Segoe UI", 14F, FontStyle.Bold);
+        queueTitle.ForeColor = Color.FromArgb(232, 237, 245);
+        queueTitle.TextAlign = ContentAlignment.MiddleLeft;
+        queueTitle.AutoEllipsis = true;
+        btnAddFile.Name = "btnAddFile";
+        btnAddFile.Location = new Point(172, 12);
+        btnAddFile.Size = new Size(124, 32);
+        btnAddFile.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        btnAddFile.Text = "+ Добавить";
+        btnAddFile.FlatStyle = FlatStyle.Flat;
+        btnAddFile.FlatAppearance.BorderSize = 1;
+        btnAddFile.FlatAppearance.BorderColor = Color.FromArgb(255, 133, 46);
+        btnAddFile.UseVisualStyleBackColor = false;
+        btnAddFile.BackColor = Color.FromArgb(28, 35, 46);
+        btnAddFile.ForeColor = Color.White;
+        btnAddFile.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
+        btnAddFile.Cursor = Cursors.Hand;
+        btnRemove.Name = "btnRemove";
+        btnRemove.Location = new Point(304, 12);
+        btnRemove.Size = new Size(92, 32);
+        btnRemove.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        btnRemove.Text = "Удалить";
+        btnRemove.FlatStyle = FlatStyle.Flat;
+        btnRemove.FlatAppearance.BorderSize = 1;
+        btnRemove.FlatAppearance.BorderColor = Color.FromArgb(210, 218, 230);
+        btnRemove.UseVisualStyleBackColor = false;
+        btnRemove.BackColor = Color.FromArgb(33, 41, 54);
+        btnRemove.ForeColor = Color.White;
+        btnRemove.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
+        btnRemove.Cursor = Cursors.Hand;
+        dropZone.Name = "dropZone";
+        dropZone.Location = new Point(16, 57);
+        dropZone.Size = new Size(380, 68);
+        dropZone.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        dropZone.Text = "Перетащите аудиофайлы сюда";
+        dropZone.FlatStyle = FlatStyle.Flat;
+        dropZone.FlatAppearance.BorderColor = Color.FromArgb(134, 239, 202);
+        dropZone.BackColor = Color.FromArgb(27, 42, 46);
+        dropZone.ForeColor = Color.FromArgb(247, 250, 252);
+        dropZone.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
+        dropZone.Cursor = Cursors.Hand;
+        dropZone.AllowDrop = true;
+        listViewFiles.Name = "listViewFiles";
+        listViewFiles.Location = new Point(12, 141);
+        listViewFiles.Size = new Size(388, 356);
+        listViewFiles.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Bottom;
+        listViewFiles.Font = new Font("Segoe UI", 10F);
+        listViewFiles.View = View.Details;
+        listViewFiles.BorderStyle = BorderStyle.None;
+        listViewFiles.FullRowSelect = true;
+        listViewFiles.HideSelection = false;
+        listViewFiles.BackColor = Color.FromArgb(250, 250, 251);
+        listViewFiles.ForeColor = Color.FromArgb(27, 35, 51);
+        listViewFiles.UseCompatibleStateImageBehavior = false;
+        listViewFiles.Columns.AddRange(new ColumnHeader[] { colFile, colSize, colDuration, colStatus });
+        colFile.Text = "Файл";
+        colFile.Width = 130;
+        colSize.Text = "Размер";
+        colSize.Width = 72;
+        colDuration.Text = "Время";
+        colDuration.Width = 62;
+        colStatus.Text = "Статус";
+        colStatus.Width = 102;
+        workspace.Name = "workspace";
+        workspace.Location = new Point(436, 12);
+        workspace.Size = new Size(786, 776);
+        workspace.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
+        workspace.BackColor = Color.FromArgb(250, 250, 251);
+        textPage.Name = "textPage";
+        textPage.Location = new Point(0, 0);
+        textPage.Size = new Size(786, 776);
+        textPage.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
+        textPage.Dock = DockStyle.Fill;
+        lblTranscriptTitle.Name = "lblTranscriptTitle";
+        lblTranscriptTitle.Location = new Point(27, 9);
+        lblTranscriptTitle.Size = new Size(732, 43);
+        lblTranscriptTitle.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        lblTranscriptTitle.Text = "Транскрипт";
+        lblTranscriptTitle.Font = new Font("Segoe UI", 19F, FontStyle.Bold);
+        lblTranscriptTitle.ForeColor = Color.FromArgb(27, 35, 51);
+        lblTranscriptTitle.TextAlign = ContentAlignment.MiddleLeft;
+        lblTranscriptTitle.AutoEllipsis = true;
+        richTextTranscript.Name = "richTextTranscript";
+        richTextTranscript.Location = new Point(27, 105);
+        richTextTranscript.Size = new Size(732, 647);
+        richTextTranscript.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
+        richTextTranscript.BackColor = Color.FromArgb(250, 250, 251);
+        richTextTranscript.BorderStyle = BorderStyle.None;
+        richTextTranscript.ReadOnly = true;
+        richTextTranscript.DetectUrls = false;
+        richTextTranscript.Font = new Font("Segoe UI", 10F);
+        richTextTranscript.ForeColor = Color.FromArgb(27, 35, 51);
+        analysisPage.Name = "analysisPage";
+        analysisPage.Location = new Point(0, 0);
+        analysisPage.Size = new Size(786, 776);
+        analysisPage.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
+        analysisPage.Dock = DockStyle.Fill;
+        analysisPage.Visible = false;
+        emptyAnalysis.Name = "emptyAnalysis";
+        emptyAnalysis.Location = new Point(0, 0);
+        emptyAnalysis.Size = new Size(786, 776);
+        emptyAnalysis.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
+        emptyAnalysis.Text = "Оценки появятся после запуска анализа";
+        emptyAnalysis.Dock = DockStyle.Fill;
+        emptyAnalysis.TextAlign = ContentAlignment.MiddleCenter;
+        emptyAnalysis.ForeColor = Color.FromArgb(78, 91, 112);
+        emptyAnalysis.Font = new Font("Segoe UI", 12F);
+        navigation.Name = "navigation";
+        navigation.Location = new Point(1234, 12);
+        navigation.Size = new Size(154, 776);
+        navigation.Anchor = AnchorStyles.Top | AnchorStyles.Right | AnchorStyles.Bottom;
+        navigation.BackColor = Color.FromArgb(28, 35, 46);
+        textTab.Name = "textTab";
+        textTab.Location = new Point(5, 8);
+        textTab.Size = new Size(92, 74);
+        textTab.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        textTab.Text = "Транскрибация";
+        textTab.FlatStyle = FlatStyle.Flat;
+        textTab.FlatAppearance.BorderSize = 0;
+        textTab.UseVisualStyleBackColor = false;
+        textTab.BackColor = Color.FromArgb(200, 77, 0);
+        textTab.ForeColor = Color.FromArgb(255, 255, 255);
+        textTab.Font = new Font("Segoe UI", 11F, FontStyle.Bold);
+        textTab.Cursor = Cursors.Hand;
+        analysisTab.Name = "analysisTab";
+        analysisTab.Location = new Point(5, 88);
+        analysisTab.Size = new Size(92, 74);
+        analysisTab.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        analysisTab.Text = "Анализ";
+        analysisTab.FlatStyle = FlatStyle.Flat;
+        analysisTab.FlatAppearance.BorderSize = 0;
+        analysisTab.UseVisualStyleBackColor = false;
+        analysisTab.BackColor = Color.FromArgb(237, 240, 245);
+        analysisTab.ForeColor = Color.FromArgb(27, 35, 51);
+        analysisTab.Font = new Font("Segoe UI", 13F, FontStyle.Bold);
+        analysisTab.Cursor = Cursors.Hand;
+        btnStop.Click += BtnStop_Click;
+        btnAnalysisLog.Click += BtnAnalysisLog_Click;
+        dropZone.Click += BtnAddFile_Click;
+        textTab.Click += ShowTextPage;
+        analysisTab.Click += ShowAnalysisPage;
+        navigation.ColumnCount = 1;
+        navigation.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        navigation.RowCount = 2;
+        navigation.RowStyles.Add(new RowStyle(SizeType.Percent, 50F));
+        navigation.RowStyles.Add(new RowStyle(SizeType.Percent, 50F));
+        textTab.Dock = DockStyle.Fill;
+        analysisTab.Dock = DockStyle.Fill;
+        textTab.Margin = new Padding(0, 0, 0, 4);
+        analysisTab.Margin = new Padding(0, 4, 0, 0);
+        navigation.Controls.Add(textTab, 0, 0);
+        navigation.Controls.Add(analysisTab, 0, 1);
+        Controls.Add(navigation);
+        history.Name = "history";
+        history.DropDownStyle = ComboBoxStyle.DropDownList;
+        history.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        history.Location = new Point(14, 10);
+        history.Size = new Size(758, 27);
+        history.Visible = false;
+        history.SelectedIndexChanged += HistoryChanged;
+        reviewHost.Name = "reviewHost";
+        reviewHost.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+        reviewHost.Location = new Point(0, 42);
+        reviewHost.Size = new Size(786, 734);
+        reviewHost.Visible = false;
+        analysisPage.Controls.Add(history);
+        analysisPage.Controls.Add(reviewHost);
+        analysisPage.Controls.Add(emptyAnalysis);
+        workspace.Controls.Add(analysisPage);
+        transcriptInfo.Name = "transcriptInfo";
+        transcriptInfo.Location = new Point(29, 52);
+        transcriptInfo.Size = new Size(728, 30);
+        transcriptInfo.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        transcriptInfo.Font = new Font("Segoe UI", 12F);
+        transcriptInfo.ForeColor = Color.FromArgb(57, 67, 84);
+        transcriptInfo.AutoEllipsis = true;
+        transcriptRule.Name = "transcriptRule";
+        transcriptRule.Location = new Point(29, 85);
+        transcriptRule.Size = new Size(728, 1);
+        transcriptRule.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        transcriptRule.BackColor = Color.FromArgb(144, 151, 164);
+        textPage.Controls.Add(transcriptInfo);
+        textPage.Controls.Add(transcriptRule);
+        textPage.Controls.Add(richTextTranscript);
+        textPage.Controls.Add(lblTranscriptTitle);
+        workspace.Controls.Add(textPage);
+        Controls.Add(workspace);
+        queuePanel.Controls.Add(listViewFiles);
+        queuePanel.Controls.Add(dropZone);
+        queuePanel.Controls.Add(btnRemove);
+        queuePanel.Controls.Add(btnAddFile);
+        queuePanel.Controls.Add(queueTitle);
+        Controls.Add(queuePanel);
+        actionsPanel.Controls.Add(_qwenProgress);
+        actionsPanel.Controls.Add(_qwenStatus);
+        actionsPanel.Controls.Add(recognitionStatus);
+        actionsPanel.Controls.Add(divider);
+        actionsPanel.Controls.Add(btnStop);
+        actionsPanel.Controls.Add(btnRun);
+        actionsPanel.Controls.Add(_comboModel);
+        actionsPanel.Controls.Add(lblModel);
+        actionsPanel.Controls.Add(btnAnalysisLog);
+        actionsPanel.Controls.Add(workspaceTitle);
+        Controls.Add(actionsPanel);
+        ResumeLayout(false);
     }
 }

@@ -8,7 +8,7 @@ using System.Text.Json;
 namespace KamGorodPrototype.Services;
 
 internal sealed partial class QwenServer : IDisposable{
-    private const string ModelFileName = "qwen2.5-14b-instruct-q4_k_m-00001-of-00003.gguf";
+    private readonly string ModelFileName;
     private const string ModelAlias = "kamgorod-qwen";
     private const int ContextSize = 16384;
     private const int GroupAnswerTokens = 1536;
@@ -29,7 +29,8 @@ internal sealed partial class QwenServer : IDisposable{
     private int _requests;
     private volatile string? _promptProgress;
 
-    public QwenServer(string projectRoot){
+    public QwenServer(string projectRoot, bool use14B){
+        ModelFileName = use14B ? "qwen2.5-14b-instruct-q4_k_m-00001-of-00003.gguf" : "qwen2.5-3b-instruct-q4_k_m.gguf";
         _projectRoot = projectRoot;
         _http.DefaultRequestHeaders.Authorization =
             new AuthenticationHeaderValue("Bearer", _apiKey);

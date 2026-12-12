@@ -108,7 +108,7 @@ def recognize(model, diarizer, directory, source, output):
                   processing_seconds=elapsed, asr_seconds=round(diar_started-asr_started, 2),
                   diarization_seconds=round(diar_seconds, 2), segments=segments,
                   speaker_turns=[dict(start=t.start, end=t.end, speaker_id=f"SPEAKER_{t.speaker:02d}" if t.speaker is not None else None) for t in turns])
-    txt_path.write_text("\n".join(f"[{timestamp(s['start'])} вЂ“ {timestamp(s['end'])}] {s['speaker_id'] or '?'} ({s['role']}): {s['text']}"
+    txt_path.write_text("\n".join(f"[{timestamp(s['start'])} – {timestamp(s['end'])}] {s['speaker_id'] or '?'} ({s['role']}): {s['text']}"
                                   for s in segments), encoding="utf-8")
     json_path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
     emit("file_done", file=str(source), json=str(json_path), txt=str(txt_path), duration=duration,

@@ -68,6 +68,10 @@ internal sealed partial class QwenServer
         bool pair = code.StartsWith("A3.") || code == "B1";
         bool manager(int id) => lookup[id].Speaker[0] is 'M' or 'U';
         string Text(int[] ids) => string.Join(" ", ids.Select(id => lookup[id].Text));
+        if (code.StartsWith("A3.") && a && b &&
+            !first.Any(client => !lookup[client].Speaker.StartsWith("M") &&
+                second.Any(response => response > client && manager(response))))
+            throw new InvalidDataException("Нет ответа менеджера после возражения клиента");
         if (opportunity == "unknown") return "Д";
         if (opportunity == "no"){
             if (b || excluded.Length > 0 || a && !pair) throw new InvalidDataException("Действие при отсутствии возможности");
@@ -109,6 +113,8 @@ internal sealed partial class QwenServer
             if (code is "C2" or "C4") return "Ч";
             return a && (FactRules[code].Second == null || b) ? "В" : "Ч";
         }
+        if (code.StartsWith("A3.") && !context.Any(id => id > first.Max() && lookup[id].Speaker[0] == 'M'))
+            return "Д";
         if (summary || code.StartsWith("A1.") || context.Length == 0) return "Д";
         return "Н";
     }
